@@ -1,3 +1,5 @@
 node_modules/
 *.tgz
 .scratch/
+.pi/goals/
+.pi/.goals-pool-snapshot.json

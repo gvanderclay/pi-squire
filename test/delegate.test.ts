@@ -556,9 +556,11 @@ test("the delegation is recorded with no task text, and the parent gets a notice
 				sessionDir,
 				// The harness root is a temporary directory outside any Git checkout.
 				workspace: { mode: "inherited", cwd: root, git: { kind: "non-git" } },
+				startedAt: s.entries[0].data.startedAt,
 			},
 		},
 	]);
+	assert.equal(typeof s.entries[0].data.startedAt, "number");
 	assert.ok(!JSON.stringify(s.entries).includes("secret task"), JSON.stringify(s.entries));
 	assert.deepEqual(s.sent, []); // nothing entered the model's context
 	assert.equal(s.notes.length, 1);

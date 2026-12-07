@@ -4,7 +4,7 @@
 // file in the session directory and a reply on `message:inbound`.
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { after, beforeEach, test } from "node:test";
@@ -270,12 +270,14 @@ test("a bad line after the last assistant message does not hide it", async () =>
 	assert.match(firstLine(s), /\(alpha\/fast-model → beta\/slow-model\)/);
 });
 
-test("a result message carries the details its view is drawn from", async () => {
+test("a result message carries the details its view is drawn from", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: T0 });
 	const s = await started();
 	const file = writeDelegateSession(s, [assistant("alpha", "fast-model")]);
 	deliver(s, "failed", "line one\nline two");
 	assert.deepEqual(resultMessage(s).details, {
 		kind: "result",
+		durationMs: 0,
 		status: "failed",
 		name: `scout-${delegationId(s).slice(0, 8)}`,
 		agent: "scout",
@@ -527,3 +529,146 @@ test("a no-result message for a resumed delegation says its usage counts the who
 	assert.ok(full.content[0].text.includes(`${USAGE_STATUS} ${suffix}`), full.content[0].text);
 	await resumed.shutdown();
 });
+
+// A delegate run's own tokens and wall-clock time, for callers that record them (skill benchmarks).
+const T0 = Date.parse("2026-10-27T00:00:00.000Z");
+const at = (ms: number): string => new Date(T0 + ms).toISOString();
+const tokensOf = (input: number, output: number, cacheRead = 0, cacheWrite = 0) => ({
+	input,
+	output,
+	cacheRead,
+	cacheWrite,
+	totalTokens: input + output + cacheRead + cacheWrite,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+});
+const billedAt = (ms: number, usage: unknown, role = "assistant") => ({
+	type: "message",
+	timestamp: at(ms),
+	message: { role, provider: "alpha", model: "fast-model", usage, timestamp: T0 + ms },
+});
+const runLine = (s: Session) =>
+	resultMessage(s)
+		.content.split("\n")
+		.find((line) => line.startsWith("usage: "));
+
+test("a done, failed or stopped result reports its run's assistant tokens and wall-clock duration", async (t) => {
+	for (const status of ["done", "failed", "stopped"]) {
+		await t.test(status, async (st) => {
+			resetRoot();
+			st.mock.timers.enable({ apis: ["Date"], now: T0 });
+			const s = await started();
+			writeDelegateSession(s, [
+				{ type: "session", version: 3, id: delegationId(s), cwd: root, timestamp: at(0) },
+				billedAt(1000, tokensOf(80_000, 4000, 800, 52)),
+				// Nested tool model work and compaction are not assistant messages of this run.
+				billedAt(1500, tokensOf(5000, 5000), "toolResult"),
+				{ type: "compaction", timestamp: at(1600), usage: tokensOf(7000, 700) },
+				billedAt(2000, tokensOf(0, 0)),
+			]);
+			st.mock.timers.setTime(T0 + 23_300);
+			deliver(s, status);
+			assert.equal(runLine(s), "usage: 84852 tokens, 23.3s");
+			assert.equal(resultMessage(s).details?.totalTokens, 84_852);
+			assert.equal(resultMessage(s).details?.durationMs, 23_300);
+			await s.shutdown();
+		});
+	}
+});
+
+test("a result whose provider recorded no usage says so instead of reporting 0 tokens", async (t) => {
+	for (const lines of [undefined, [billedAt(1000, tokensOf(0, 0))], [billedAt(1000, { input: "?" })]]) {
+		await t.test(JSON.stringify(lines ?? "no session file"), async (st) => {
+			resetRoot();
+			st.mock.timers.enable({ apis: ["Date"], now: T0 });
+			const s = await started();
+			if (lines !== undefined) writeDelegateSession(s, lines);
+			st.mock.timers.setTime(T0 + 1250);
+			deliver(s);
+			assert.equal(runLine(s), "usage: tokens not recorded by the provider, 1.3s");
+			assert.equal(Object.hasOwn(resultMessage(s).details ?? {}, "totalTokens"), false);
+			assert.equal(resultMessage(s).details?.durationMs, 1250);
+			await s.shutdown();
+		});
+	}
+});
+
+test("a resumed run reports only its own tokens and time, not the earlier run's in the same session", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: T0 });
+	const s = await started();
+	const first = s.entries[0].data as { id: string; locator: { id: string } };
+	const file = writeDelegateSession(s, [
+		{ type: "session", version: 3, id: first.id, cwd: root, timestamp: at(0) },
+		billedAt(1000, tokensOf(50_000, 5000)),
+	]);
+	s.tmux.windows.delete(first.locator.id);
+	t.mock.timers.setTime(T0 + 60_000);
+	await s.toolCall("delegation_resume", { id: first.id, task: "again" });
+	const resumed = s.entries.findLast((entry) => entry.customType === "delegate-start-v2")?.data as {
+		requestId: string;
+	};
+	appendFileSync(file, `\n${JSON.stringify(billedAt(61_000, tokensOf(1000, 234)))}`);
+	t.mock.timers.setTime(T0 + 70_000);
+	s.events.emit("message:inbound", {
+		envelope: {
+			id: "reply-resumed",
+			from: first.id,
+			to: s.parent,
+			in_reply_to: [resumed.requestId],
+			status: "done",
+			ts: "",
+			body: "second answer",
+		},
+		path: "/mail/cur/reply.json",
+		requests: [],
+		handled: false,
+	});
+	assert.equal(runLine(s), "usage: 1234 tokens, 10.0s");
+	assert.equal(resultMessage(s).details?.totalTokens, 1234);
+	assert.equal(resultMessage(s).details?.durationMs, 10_000);
+	await s.shutdown();
+});
+
+for (const source of ["local", "transcript"] as const) {
+	test(`a run's start time survives ${source} restoration, so a later result still reports its duration`, async (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: T0 });
+		const s = await started();
+		await s.shutdown();
+		if (source === "transcript") rmSync(join(agentDir, "squire", "child-tasks", `${s.parent}.json`));
+		const reopened = await started(s.entries, s.parent);
+		t.mock.timers.setTime(T0 + 5000);
+		deliver(reopened);
+		assert.equal(runLine(reopened), "usage: tokens not recorded by the provider, 5.0s");
+		assert.equal(resultMessage(reopened).details?.durationMs, 5000);
+		await reopened.shutdown();
+	});
+}
+
+test("an older start record without a start time still restores and reports no run usage", async () => {
+	const s = await started();
+	const legacy = structuredClone(s.entries.slice(0, 1));
+	delete legacy[0].data.startedAt;
+	await s.shutdown();
+	rmSync(join(agentDir, "squire", "child-tasks", `${s.parent}.json`));
+	const reopened = await started(legacy, s.parent);
+	assert.deepEqual(reopened.errors, []);
+	deliver(reopened);
+	assert.equal(runLine(reopened), undefined);
+	assert.equal(Object.hasOwn(resultMessage(reopened).details ?? {}, "durationMs"), false);
+	await reopened.shutdown();
+});
+
+for (const startedAt of [null, "yesterday", -1, Number.NaN]) {
+	test(`a malformed start time ${String(startedAt)} blocks restoration`, async () => {
+		const s = await started();
+		await s.shutdown();
+		rmSync(join(agentDir, "squire", "child-tasks", `${s.parent}.json`));
+		const entries = structuredClone(s.entries.slice(0, 1));
+		entries[0].data.startedAt = startedAt;
+		const reopened = await started(entries, s.parent);
+		assert.ok(
+			reopened.errors.some((error) => error.includes("invalid delegation startedAt")),
+			reopened.errors.join("\n"),
+		);
+		await reopened.shutdown();
+	});
+}

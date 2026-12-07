@@ -8,7 +8,15 @@
 	},
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**/*.ts", "**/*.json", "!**/node_modules", "!**/.scratch", "!pnpm-lock.yaml"]
+		"includes": [
+			"**/*.ts",
+			"**/*.json",
+			"!**/node_modules",
+			"!**/.scratch",
+			"!**/.pi/goals",
+			"!.pi/.goals-pool-snapshot.json",
+			"!pnpm-lock.yaml"
+		]
 	},
 	"formatter": {
 		"enabled": true,

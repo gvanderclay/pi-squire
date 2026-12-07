@@ -1,5 +1,5 @@
 // Capture serialization without parsing/reordering stored objects. Only run-local
-// addresses, paths and process ids are replaced; whitespace and key order stay pinned.
+// addresses, paths, process ids and start times are replaced; whitespace and key order stay pinned.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -44,5 +44,7 @@ export async function captureStartBytes(): Promise<string> {
 	capture("fork");
 	let bytes = snapshots.join("\n");
 	for (const [from, to] of replacements) bytes = bytes.replaceAll(from, to);
-	return bytes.replaceAll(`"ownerPid":${process.pid}`, '"ownerPid":<pid>');
+	return bytes
+		.replaceAll(`"ownerPid":${process.pid}`, '"ownerPid":<pid>')
+		.replace(/"startedAt":\d+/g, '"startedAt":<ms>');
 }

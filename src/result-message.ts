@@ -8,7 +8,7 @@ import type { StartedRecorded } from "./result-types.ts";
 import type { Inbound, MessageDetails, TaskQuote } from "./results.ts";
 import { servedSummary } from "./routing-provenance.ts";
 import type { RoutingEvidence } from "./routing-types.ts";
-import type { SessionUsage } from "./session-usage.ts";
+import { runTokens, type SessionUsage } from "./session-usage.ts";
 import { DEFAULT_RESULT_BODY_BYTES, resultBodyBytes } from "./settings.ts";
 import type { WorkspaceSnapshot } from "./snapshot.ts";
 
@@ -120,6 +120,25 @@ export function resumeDetails(record: StartedRecorded): {
 	};
 }
 
+/** One run's tokens and wall-clock time, for callers that record them, such as skill benchmarks. */
+export type RunUsage = { totalTokens?: number; durationMs: number };
+
+/** The run from its recorded start to now; undefined for older records without a start time. */
+export function runUsage(delegation: StartedRecorded, session: string | undefined): RunUsage | undefined {
+	const { startedAt } = delegation;
+	if (startedAt === undefined) return undefined;
+	const totalTokens = runTokens(session, startedAt);
+	return { ...(totalTokens === undefined ? {} : { totalTokens }), durationMs: Math.max(0, Date.now() - startedAt) };
+}
+
+/** The line the model reads and copies, e.g. `usage: 84852 tokens, 23.3s`. */
+function runLine(details: ResultDetails): string | undefined {
+	if (details.durationMs === undefined) return undefined;
+	const tokens =
+		details.totalTokens === undefined ? "tokens not recorded by the provider" : `${details.totalTokens} tokens`;
+	return `usage: ${tokens}, ${(details.durationMs / 1000).toFixed(1)}s`;
+}
+
 /** The details of a settled delegation's result message. */
 export function resultDetails(
 	delegation: StartedRecorded,
@@ -131,6 +150,7 @@ export function resultDetails(
 	evidence?: RoutingEvidence,
 	bodyBytes: number = resultBodyBytes(getAgentDir()),
 	usage?: SessionUsage,
+	run?: RunUsage,
 ): ResultDetails {
 	const reply = payload.envelope;
 	const copy = payload.requests.find((request) => request.envelope?.id === delegation.requestId);
@@ -152,6 +172,7 @@ export function resultDetails(
 	return {
 		kind: "result",
 		...(usage === undefined ? {} : { usage }),
+		...run,
 		...(delegation.routing ? { routing: delegation.routing, routingEvidence: evidence } : {}),
 		status: reply.status,
 		name,
@@ -234,8 +255,10 @@ export function resultText(details: ResultDetails): string {
 	const served = details.routing ? servedLine(details.model, details.routingEvidence) : undefined;
 	const review = details.routing ? reviewLine(details.routingEvidence) : undefined;
 	const cwd = cwdSummary(details);
+	const run = runLine(details);
 	return [
 		`[delegate] ${details.agent} ${details.id}${modelPart}${origin} · ${details.status}`,
+		...(run === undefined ? [] : [run]),
 		...(details.limit === undefined ? [] : [details.limit]),
 		...(served === undefined ? [] : [served]),
 		...(review === undefined ? [] : [review]),

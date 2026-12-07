@@ -407,8 +407,10 @@ test("a call starts the delegation with the agent's defaults and returns its id,
 			sessionDir,
 			// The harness root is a temporary directory outside any Git checkout.
 			workspace: { mode: "inherited", cwd: root, git: { kind: "non-git" } },
+			startedAt: s.entries[0].data.startedAt,
 		},
 	});
+	assert.equal(typeof s.entries[0].data.startedAt, "number");
 	assert.equal(
 		s.notes.at(-1),
 		`delegate: scout ${id} started in window scout-${id.slice(0, 8)} in session ${companion}`,

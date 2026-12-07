@@ -202,6 +202,7 @@ function startRecord(
 	opened: OpenedWindow,
 	requestId: string,
 	check: ApprovedCheck | undefined,
+	startedAt: number,
 ): Delegation {
 	const { id, name, session, start, workspace } = input;
 	const sessionId = sessionIdFor(input);
@@ -224,6 +225,7 @@ function startRecord(
 		...(session.kind === "fork" ? { forkedFrom: session.id } : {}),
 		...(session.kind === "resume" ? { resumedFrom: session.id, sessionId } : {}),
 		...(opened.sessionId === undefined ? {} : { sessionId: opened.sessionId }),
+		startedAt,
 	};
 }
 
@@ -300,12 +302,13 @@ export class DelegateStarter {
 		const payload = input.start.routing ? this.routedPayload(input, ctx) : undefined;
 		if (input.session.kind !== "launch")
 			assertRoutingSource(input.start.agent, input.session, input.start.routing?.request);
+		const startedAt = Date.now();
 		const before = client.taskMailTiming(input.session.kind) === "before-open";
 		const mailed = before ? this.mailBeforeOpen(input, token) : undefined;
 		const opened = await this.openSession(input, token, ctx, payload);
 		if (client.configureStart) await this.configure(input, opened);
 		const requestId = mailed ?? (await this.mailAfterOpen(input, opened, token, ctx));
-		this.deps.results.recordStart(startRecord(input, opened, requestId, check), ctx);
+		this.deps.results.recordStart(startRecord(input, opened, requestId, check, startedAt), ctx);
 		this.deps.startPolling();
 		return {
 			opened,

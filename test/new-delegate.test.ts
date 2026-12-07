@@ -223,13 +223,13 @@ test("an empty worktree answer clears it", () => {
 
 // ---- the flow around the screen
 
-/** What a launch put on the wire, minus what differs per launch: ids, names and the prompt file. */
+/** What a launch put on the wire, minus what differs per launch: ids, names, start time and the prompt file. */
 function wire(s: ReturnType<typeof session>, index: number) {
 	const window = s.tmux.opened[index];
 	const argv = [...window.argv];
 	for (const flag of ["--session-id", "--name", "--append-system-prompt"]) argv[argv.indexOf(flag) + 1] = "<varies>";
 	const record = { ...s.entries[index].data } as Record<string, unknown>;
-	for (const key of ["id", "name", "locator", "requestId"]) delete record[key];
+	for (const key of ["id", "name", "locator", "requestId", "startedAt"]) delete record[key];
 	const env = { ...window.env };
 	const live = JSON.parse(env.PI_SQUIRE_LIVE_LAUNCH);
 	assert.equal(live.sessionId, s.entries[index].data.id);

@@ -323,7 +323,8 @@ test("an already-claimed result and its approval survive an interrupted check", 
 	assert.equal(readFileSync(join(cwd, "check-marker"), "utf8"), "resumed");
 });
 
-test("a result without check keeps its exact text and synchronous delivery", async () => {
+test("a result without check keeps its exact text and synchronous delivery", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"] });
 	const cwd = workspace();
 	const s = session();
 	const start = await delegate(s, { cwd });
@@ -334,6 +335,7 @@ test("a result without check keeps its exact text and synchronous delivery", asy
 		message?.content,
 		[
 			`[delegate] scout ${start.id} · done`,
+			"usage: tokens not recorded by the provider, 0.0s",
 			`[delegate] The task ${request} has no copy in sent/; only its id is known.`,
 			`cwd: ${cwd} (not a Git checkout)`,
 			"",

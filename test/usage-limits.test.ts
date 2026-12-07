@@ -674,8 +674,9 @@ test("a failed reply from a delegate that hit a usage limit carries the limit li
 	p.events.emit("message:scan", {});
 	const lines = resultOf(p).split("\n");
 	assert.match(lines[0], / · failed$/);
+	assert.equal(lines[1], "usage: tokens not recorded by the provider, 0.0s");
 	assert.equal(
-		lines[1],
+		lines[2],
 		"Usage limit: the delegate hit a usage limit on provider opencode-go; it is marked until 2026-10-03T12:05:00.000Z and later delegations skip it.",
 	);
 });
@@ -691,7 +692,7 @@ test("a done reply from a delegate that hit a usage limit says it finished on a 
 	const lines = resultOf(p).split("\n");
 	assert.match(lines[0], / · done$/);
 	assert.equal(
-		lines[1],
+		lines[2],
 		"Usage limit: the delegate hit a usage limit on provider opencode-go; it is marked until 2026-10-03T12:05:00.000Z and later delegations skip it. It finished on a fallback model; its session names which.",
 	);
 });
@@ -709,6 +710,7 @@ test("a failed reply with no matching mark has no limit line", async (t) => {
 		resultOf(p),
 		[
 			`[delegate] plain ${firstId(p)} · failed`,
+			"usage: tokens not recorded by the provider, 0.0s",
 			`[delegate] The task ${requestId} has no copy in sent/; only its id is known.`,
 			"",
 			"the answer",
@@ -727,8 +729,9 @@ test("a failed reply after the mark expired says it was marked, not that it is",
 	p.events.emit("message:scan", {});
 	const lines = resultOf(p).split("\n");
 	assert.match(lines[0], / · failed$/);
+	assert.equal(lines[1], "usage: tokens not recorded by the provider, 600.0s");
 	assert.equal(
-		lines[1],
+		lines[2],
 		"Usage limit: the delegate hit a usage limit on provider opencode-go; it was marked until 2026-10-03T12:05:00.000Z.",
 	);
 });

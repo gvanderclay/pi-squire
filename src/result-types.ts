@@ -44,6 +44,8 @@ export type Delegation = WindowRecord & {
 	forkedFrom?: string;
 	/** The Pi session id; absent means `id`. A resumed delegation holds the session id of the one it resumed. */
 	sessionId?: string;
+	/** When this run started (epoch ms), before its task was mailed or its window opened; absent in older records. */
+	startedAt?: number;
 };
 
 /**
@@ -120,6 +122,10 @@ export type MessageDetails =
 	| (CommonDetails & {
 			kind: "result";
 			usage?: SessionUsage;
+			/** This run's assistant-message tokens; absent when the provider recorded none. */
+			totalTokens?: number;
+			/** This run's wall-clock time from start to reply; absent for records without a start time. */
+			durationMs?: number;
 			check?: CheckResult;
 			/** The envelope's status: `done`, `failed` or `stopped`. */
 			status: string;
@@ -159,12 +165,12 @@ export type StartedRecorded = Delegation & {
 	settledAt?: number;
 };
 
-export function validateSettledAt(record: { settledAt?: unknown }): void {
-	if (
-		record.settledAt !== undefined &&
-		(typeof record.settledAt !== "number" || !Number.isFinite(record.settledAt) || record.settledAt < 0)
-	)
-		throw new Error("invalid delegation settledAt; restoration blocked");
+export function validateRecordTimes(record: { settledAt?: unknown; startedAt?: unknown }): void {
+	for (const field of ["settledAt", "startedAt"] as const) {
+		const value = record[field];
+		if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0))
+			throw new Error(`invalid delegation ${field}; restoration blocked`);
+	}
 }
 /** What is known to exist for an attempt; facts, not authorization to remove anything. */
 export type ResourceFacts =

@@ -8,7 +8,7 @@ import {
 	isV2Start,
 	type Recorded,
 	START_TYPE,
-	validateSettledAt,
+	validateRecordTimes,
 	type WorkspaceAttempt,
 } from "./result-types.ts";
 import type { Delegation, Result } from "./results.ts";
@@ -65,7 +65,7 @@ function accept(record: Recorded, ctx: ExtensionContext, tasks: ChildTasks, loca
 	try {
 		if (isStarted(record)) {
 			validateRoutingMetadata(record);
-			validateSettledAt(record);
+			validateRecordTimes(record);
 			validateApprovedCheck(record.check, record.cwd);
 			validateSessionUsage(record.result?.usage);
 		}
@@ -113,7 +113,7 @@ function applyTerminal(
 	data: Partial<Delegation & { result: Result; closed: boolean; gone: boolean; settledAt: number }>,
 ): void {
 	if (!record || !isStarted(record)) return;
-	validateSettledAt(data);
+	validateRecordTimes(data);
 	if (typeof data.result?.replyId === "string") {
 		validateRoutingMetadata({ ...record, result: data.result });
 		validateSessionUsage(data.result.usage);

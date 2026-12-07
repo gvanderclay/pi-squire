@@ -13,7 +13,7 @@ import type { DelegateHost } from "./host.ts";
 import { renderMessage } from "./render.ts";
 import { type CheckResult, runChecks } from "./result-check.ts";
 import { closeOutcome, goneOutcome } from "./result-close.ts";
-import { resultBodyBudget, resultDetails, resultText } from "./result-message.ts";
+import { resultBodyBudget, resultDetails, resultText, runUsage } from "./result-message.ts";
 import { restoreRecords } from "./result-restore.ts";
 import { finishedModel, locateSession, sessionIdOf } from "./result-sessions.ts";
 import {
@@ -329,13 +329,14 @@ export function createResults(
 		shown.add(reply.id);
 		const session = locateSession(delegation, ctx?.sessionManager.getSessionDir());
 		const usage = sessionUsage(session);
+		const run = runUsage(delegation, session);
 		const evidence = delegation.routing ? routingEvidence(delegation.routing, session) : undefined;
 		const finished = delegation.routing ? evidence?.served.at(-1)?.model : finishedModel(session);
 		// After the claim above, so a slow or failing inspection cannot let the provider or a duplicate deliver it too.
 		const snapshot = inspectWorkspace(delegation.workspace?.cwd, delegation.workspace?.git);
 		const name = recordedName(delegation);
 		const budget = resultBodyBudget((text) => ctx?.ui.notify(text, "error"));
-		const details = resultDetails(delegation, name, payload, session, finished, snapshot, evidence, budget, usage);
+		const details = resultDetails(delegation, name, payload, session, finished, snapshot, evidence, budget, usage, run);
 		const result: Result = {
 			...(usage === undefined ? {} : { usage }),
 			...(evidence ? { routingEvidence: evidence } : {}),

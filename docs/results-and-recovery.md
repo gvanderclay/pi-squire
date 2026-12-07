@@ -377,6 +377,7 @@ the parent one message labelled delegate output:
 
 ```
 [delegate] scout <id> · done
+usage: 84852 tokens, 23.3s
 
 <the result>
 ```
@@ -392,6 +393,17 @@ the parent one message labelled delegate output:
   or `/model` in its window), it reads `launched → finished`, for example
   `(anthropic/claude-haiku-5-5 → openai/gpt-6-luna)`. `delegation_status`
   reports the same.
+- The `usage:` line under the header reports this run alone, for callers that
+  record it, such as skill benchmarks: its tokens and its wall-clock time from
+  the launch, resume or fork call to the reply. Tokens sum input, output and
+  cache reads and writes of every assistant message written since the run
+  started, so a resumed or forked run leaves out the session's earlier work,
+  and messages before a compaction still count. The compaction call itself,
+  branch summaries and tools' nested model work are not counted. When the run's
+  provider recorded no tokens, the line reads `usage: tokens not recorded by the
+  provider, 23.3s` instead of reporting 0. Message details carry the same
+  numbers as `totalTokens` (absent when not recorded) and `durationMs`. A
+  delegation started before this line existed has neither.
 - `Usage:` reports whole-session token use across all branches, including
   assistant calls, compaction, branch summaries, standalone billed operations
   and nested model work reported by tools. Turns count assistant messages only.

@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A delegate's result message has a `usage:` line under its header, such as
+  `usage: 84852 tokens, 23.3s`, giving that run's assistant-message tokens
+  and wall-clock time; details carry them as `totalTokens` and `durationMs`.
+  A resumed or forked run counts only its own work. When the provider
+  recorded no tokens the line says so instead of reporting 0. Start records
+  gain `startedAt`; a malformed one blocks restoration. Tests that pinned
+  the exact result text and start records now include the new line and field.
+
 ## [0.39.0] - 2026-11-27
 
 ### Changed

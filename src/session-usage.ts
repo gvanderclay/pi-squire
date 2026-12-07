@@ -47,6 +47,8 @@ type Billed = {
 	assistant: boolean;
 	failed: boolean;
 	model?: string;
+	/** The entry's write time in epoch ms; NaN when it has none. */
+	at: number;
 };
 
 function messageModel(message: { provider?: unknown; model?: unknown } | undefined): string | undefined {
@@ -64,6 +66,7 @@ function billed(line: string): Billed | undefined {
 	let entry: {
 		type?: unknown;
 		usage?: unknown;
+		timestamp?: unknown;
 		message?: { role?: unknown; usage?: unknown; stopReason?: unknown; provider?: unknown; model?: unknown };
 	};
 	try {
@@ -77,7 +80,37 @@ function billed(line: string): Billed | undefined {
 	else if (USAGE_ENTRIES.has(entry?.type)) usage = entry?.usage;
 	if (!tokenCounts(usage)) return undefined;
 	const stop: unknown = entry.message?.stopReason;
-	return { usage, assistant, failed: stop === "error" || stop === "aborted", model: messageModel(entry.message) };
+	return {
+		usage,
+		assistant,
+		failed: stop === "error" || stop === "aborted",
+		model: messageModel(entry.message),
+		at: typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN,
+	};
+}
+
+/**
+ * One run's tokens: input, output and cache tokens of the assistant messages
+ * written at or after `since` (epoch ms), so a resumed or forked session's
+ * earlier work is left out. Undefined when the run reported none, which is
+ * how a provider that records no usage shows (Pi writes zeros).
+ */
+export function runTokens(sessionPath: string | undefined, since: number): number | undefined {
+	if (sessionPath === undefined) return undefined;
+	let lines: string[];
+	try {
+		lines = readFileSync(sessionPath, "utf8").split("\n");
+	} catch {
+		return undefined; // Reporting must never lose an already claimed reply.
+	}
+	let total = 0;
+	for (const line of lines) {
+		const item = billed(line);
+		if (!item?.assistant || !(item.at >= since)) continue;
+		const { input, output, cacheRead, cacheWrite } = item.usage;
+		total += input + output + cacheRead + cacheWrite;
+	}
+	return total > 0 ? total : undefined;
 }
 
 /**

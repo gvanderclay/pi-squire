@@ -8,11 +8,10 @@
 // which outcomes a request carried. A provider that binds signed reasoning to
 // the exact earlier prefix then keeps it.
 //
-// Each test delivers one reply at one moment of a parent run and counts the
-// copies of the result body in the messages the next request would carry.
+// Count copies of the result body in the messages the next request carries.
 //
 // Paths below are inside `@earendil-works/pi-coding-agent/dist/core/`:
-// - idle: the send is appended to the session at once (agent-session.js:1991);
+// - idle: a triggering send starts a run with the message (agent-session.js:1972);
 // - streaming: it is appended after the turn's tool results (agent-session.js:838-861);
 // - `agent_before_settle`: `isStreaming` is still true, so it is appended at
 //   the boundary (agent-session.js:1631-1649);
@@ -28,12 +27,20 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import {
+	createAgentSession,
+	createEventBus,
+	DefaultResourceLoader,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ChildOutcome } from "../src/child-tasks.ts";
-
+import register from "../src/index.ts";
 import { FakeTmux } from "./fake-tmux.ts";
-import { agentDir, agentFile, cleanup, resetRoot, session, writeAgent } from "./harness.ts";
-import { envelopes, mailSession, nextTurn, scan } from "./mail-harness.ts";
+import { agentDir, agentFile, cleanup, resetRoot, root, session, writeAgent } from "./harness.ts";
+import { envelopes, mailSession, nextTurn, provider, scan } from "./mail-harness.ts";
+import { MemoryHost } from "./memory-host.ts";
 
 beforeEach(() => resetRoot());
 after(() => cleanup());
@@ -131,6 +138,70 @@ const TURN = {
 		{ role: "assistant", content: [{ type: "text", text: "answer" }], stopReason: "stop" },
 	],
 };
+
+test("a fresh Pi session shows and processes each worker reply once, even with identical bodies", async () => {
+	writeAgent("scout", agentFile({ model: "alpha/fast-model" }));
+	const eventBus = createEventBus();
+	const settingsManager = SettingsManager.inMemory();
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir,
+		eventBus,
+		settingsManager,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		noContextFiles: true,
+		extensionFactories: [provider, (pi) => register(pi, new MemoryHost())],
+	});
+	await resourceLoader.reload();
+	const model = fauxProvider();
+	const requests: number[] = [];
+	const { session: parent } = await createAgentSession({
+		cwd: root,
+		agentDir,
+		resourceLoader,
+		settingsManager,
+		model: model.getModel(),
+	});
+	try {
+		parent.modelRuntime.registerNativeProvider(model.provider);
+		await parent.bindExtensions({});
+		const expected: string[] = [];
+		for (const task of ["first task", "second task"]) {
+			await parent.prompt(`/delegate scout ${task}`);
+			const request = envelopes(parent.sessionId, "sent").find((item) => item.body === task);
+			assert.ok(request, `sent ${task}`);
+			expected.push(request.id);
+			const worker = mailSession({ parent: request.to });
+			await worker.start();
+			model.appendResponses([
+				({ messages }) => {
+					requests.push(copies(messages).count);
+					return fauxAssistantMessage("ack");
+				},
+			]);
+			worker.events.emit("message:reply", {
+				to: parent.sessionId,
+				inReplyTo: [request.id],
+				body: MARK,
+				status: "done",
+			});
+			eventBus.emit("message:scan", {});
+			await parent.waitForIdle();
+		}
+		const visible = parent.messages.flatMap((message) =>
+			message.role === "custom" && message.customType === "delegate" && message.display
+				? [(message.details as ChildOutcome["details"]).requestId]
+				: [],
+		);
+		assert.deepEqual({ visible, requests }, { visible: expected, requests: [1, 2] });
+	} finally {
+		await parent.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		parent.dispose();
+	}
+});
 
 test("a reply that arrives while the parent is idle reaches the next request once", async () => {
 	const s = session();

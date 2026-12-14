@@ -407,8 +407,14 @@ export class ChildTasks {
 		pi.on("tool_result", (event) => this.toolResult(event));
 		pi.on("before_agent_start", (event) => {
 			this.ran = true;
-			// A user prompt is the input that releases a stopped root's held outcomes.
-			if (event.messageType === "user") this.paused = false;
+			if (event.messageType === "user") {
+				// A user prompt releases a stopped root's held outcomes.
+				this.paused = false;
+			} else {
+				// Pi can enter this hook before sendMessage returns. The starting message
+				// already carries its outcome, but only a model request counts as reading it.
+				this.mark(this.outcomes, [event.message]);
+			}
 			this.publishMissing(pi, coordinator());
 		});
 		pi.on("agent_end", (event, ctx) => {

@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A delegate reply that starts a fresh Pi session's first turn now appears
+  once in the transcript and in the model request. Squire no longer replays
+  the reply while Pi is starting that same turn.
+
 ## [0.40.0] - 2026-12-07
 
 ### Added

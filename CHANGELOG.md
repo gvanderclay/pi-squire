@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-14
+
 ### Fixed
 
 - A delegate reply that starts a fresh Pi session's first turn now appears
@@ -2186,7 +2188,8 @@ author's dotfiles; the changes below are against that copy.
 
 - The published file list includes `child.ts`, which `index.ts` imports.
 
-[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.40.1...HEAD
+[0.40.1]: https://github.com/gvanderclay/pi-squire/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/gvanderclay/pi-squire/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/gvanderclay/pi-squire/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/gvanderclay/pi-squire/compare/v0.37.0...v0.38.0

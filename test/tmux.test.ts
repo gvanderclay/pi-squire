@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createTmuxClient, parseTmuxVersion, requireTmuxVersion } from "../src/tmux.ts";
 import { tmuxArgument, tmuxSequence } from "../src/tmux-command.ts";
+import { scratchDir } from "./scratch.ts";
 
 test("an argument ending in ';' gets tmux's own escape; nothing else changes", () => {
 	assert.equal(tmuxArgument("ends;"), "ends\\;");
@@ -27,7 +27,7 @@ test("an argument ending in ';' gets tmux's own escape; nothing else changes", (
 
 /** The exact argv each placement hands tmux, recorded NUL-separated per subcommand. */
 async function placementArgs(sessions: string, placement: "current" | "companion", base: string): Promise<string[]> {
-	const dir = mkdtempSync(join(tmpdir(), "squire-tmux-escape-"));
+	const dir = scratchDir("squire-tmux-escape-");
 	const saved = { path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
 	try {
 		const script = [
@@ -121,7 +121,7 @@ test("a new companion escapes its data but keeps the separators of its one comma
 });
 
 test("a tmux call that outlasts the timeout rejects naming the subcommand", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "squire-tmux-"));
+	const dir = scratchDir("squire-tmux-");
 	const oldPath = process.env.PATH;
 	try {
 		writeFileSync(join(dir, "tmux"), "#!/bin/sh\nexec sleep 5\n");
@@ -137,7 +137,7 @@ test("a tmux call that outlasts the timeout rejects naming the subcommand", asyn
 });
 
 test("startup locator reads this pane's exact window id and name", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "squire-own-window-"));
+	const dir = scratchDir("squire-own-window-");
 	const saved = { path: process.env.PATH, pane: process.env.TMUX_PANE };
 	try {
 		writeFileSync(join(dir, "tmux"), "#!/bin/sh\nprintf '@9\\tmy\\twindow\\n'\n");
@@ -157,7 +157,7 @@ test("startup locator reads this pane's exact window id and name", async () => {
 });
 
 test("an invalid whole tmux window-id response is unknown", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "squire-tmux-id-"));
+	const dir = scratchDir("squire-tmux-id-");
 	const oldPath = process.env.PATH;
 	const oldTmux = process.env.TMUX;
 	try {
@@ -184,7 +184,7 @@ test("an invalid whole tmux window-id response is unknown", async () => {
  */
 async function withStub(mode: string, body: (log: () => string[]) => Promise<void>, parent = "work"): Promise<void> {
 	const base = "project-delegate-session";
-	const dir = mkdtempSync(join(tmpdir(), "squire-tmux-companion-"));
+	const dir = scratchDir("squire-tmux-companion-");
 	const saved = { path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
 	try {
 		const script = [
@@ -441,7 +441,7 @@ test("tmux versions parse, and only those below 3.2 are refused", async () => {
 
 /** Run `body` with a stub `tmux` first on PATH that logs each call and answers the navigation commands. */
 async function withNavigationStub(body: (log: () => string[]) => Promise<void>): Promise<void> {
-	const dir = mkdtempSync(join(tmpdir(), "squire-tmux-nav-"));
+	const dir = scratchDir("squire-tmux-nav-");
 	const oldPath = process.env.PATH;
 	try {
 		const script = [

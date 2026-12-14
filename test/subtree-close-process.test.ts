@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { test } from "node:test";
 import type { CloseResult } from "../src/tree-close.ts";
 import { type TreeIntent, type TreeState, treeCounts } from "../src/tree-registry.ts";
+import { scratchDir } from "./scratch.ts";
 import { TreeProcess } from "./tree-process-harness.ts";
 
 const intent = (id: string, parent = "root", root = "root"): TreeIntent => ({
@@ -23,7 +22,7 @@ const intent = (id: string, parent = "root", root = "root"): TreeIntent => ({
 const window = (id: string, name: string) => ({ id, name, exited: false, session: "shared-companion" });
 type Closed = CloseResult & { killed: string[] };
 async function isolated(body: (a: TreeProcess, b: TreeProcess, dir: string) => Promise<void>): Promise<void> {
-	const dir = mkdtempSync(join(tmpdir(), "squire-close-process-"));
+	const dir = scratchDir("squire-close-process-");
 	const a = new TreeProcess(dir),
 		b = new TreeProcess(dir);
 	try {

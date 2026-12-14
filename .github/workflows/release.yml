@@ -57,11 +57,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - name: test
-        run: |
-          export HOME="$(mktemp -d)"
-          unset PI_CODING_AGENT_DIR XDG_STATE_HOME
-          pnpm test
+      - run: pnpm test
       - run: node scripts/check-pack.mjs
       - name: tag
         run: |

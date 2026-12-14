@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { join, relative } from "node:path";
-import { after, type TestContext, test } from "node:test";
+import { type TestContext, test } from "node:test";
 import {
 	DaemonClient,
 	type FetchAgentsOptions,
@@ -12,20 +12,11 @@ import {
 } from "@getpaseo/client/internal/daemon-client";
 import { createPaseoApi } from "../src/paseo-api.ts";
 import type { PaseoReceipt } from "../src/worktree.ts";
-
-/** Throwaway homes under .scratch/tmp, removed when this file finishes. */
-const DIRS: string[] = [];
-
-after(() => {
-	for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });
-});
+import { scratchDir } from "./scratch.ts";
 
 /** An empty Paseo home: no pid file, so no daemon either. */
 function emptyHome(): string {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const dir = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-api-"));
-	DIRS.push(dir);
-	return dir;
+	return scratchDir("paseo-api-");
 }
 
 /** A home whose pid file names a daemon at `listen`, with the credential the SDK transport reads. */

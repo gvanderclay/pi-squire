@@ -44,7 +44,7 @@
 	"scripts": {
 		"lint": "biome ci .",
 		"typecheck": "tsc -p .",
-		"test": "node --test test/*.test.ts",
+		"test": "node scripts/run-tests.ts",
 		"check": "pnpm lint && pnpm typecheck && pnpm test",
 		"release": "node scripts/release.mjs"
 	},

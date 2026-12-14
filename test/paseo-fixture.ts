@@ -2,7 +2,7 @@
 // over an in-memory fake API. No daemon, SDK, CLI or terminal is involved, so
 // the same file runs in CI without Paseo installed.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoWorkspace } from "@getpaseo/client";
 import type { DelegateHost, OpenedWindow, WindowSpec } from "../src/host.ts";
@@ -14,6 +14,7 @@ import { sessionHeaderCwd, sessionHeaderId } from "../src/result-sessions.ts";
 import type { WindowRecord } from "../src/tmux.ts";
 import type { PaseoReceipt } from "../src/worktree.ts";
 import type { AdapterContract, AdapterFixture } from "./adapter-contract.ts";
+import { scratchDir } from "./scratch.ts";
 
 /** What one create asks the daemon for; the fake keeps it as the started delegate. */
 export type PaseoCreate = Parameters<PaseoApi["create"]>[0];
@@ -178,8 +179,7 @@ function launchArgv(fields: { name: string; dir: string; prompt: string }): stri
 }
 
 export async function paseoAdapter(): Promise<AdapterFixture> {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const dir = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-fixture-"));
+	const dir = scratchDir("paseo-fixture-");
 	const prompt = join(dir, "prompt.md");
 	writeFileSync(prompt, "the delegate's instructions");
 	const api = new FakePaseo();

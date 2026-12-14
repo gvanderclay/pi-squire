@@ -1,18 +1,18 @@
 // Actual separate-process06 owners and released provider; no models/live sessions.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Identity } from "../src/identity.ts";
 import type { Delegation } from "../src/results.ts";
 import type { CloseResult } from "../src/tree-close.ts";
 import { childState } from "./child-state.ts";
+import { scratchDir } from "./scratch.ts";
 import { TreeProcess } from "./tree-process-harness.ts";
 
 test("ancestor closes worker while its real coordinator owner is dead; same-id replacement processes cancellation first", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "squire-close-owner-"));
+	const dir = scratchDir("squire-close-owner-");
 	const tree = new TreeProcess(dir);
 	const root = new TreeProcess(dir, "./fixtures/session-owner.ts");
 	const coordinator = new TreeProcess(dir, "./fixtures/session-owner.ts");

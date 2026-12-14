@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -20,6 +19,7 @@ import {
 } from "../src/paseo-child.ts";
 import { sessionIsOwned } from "../src/session-owner.ts";
 import { cleanup, memorySession, resetRoot } from "./harness.ts";
+import { scratchDir } from "./scratch.ts";
 
 /** The agent id Paseo chose and exported to the child it started. */
 const AGENT = "6f1d2c3b-4a59-4e8f-9b7c-5d3e2f1a0b9c";
@@ -84,7 +84,7 @@ const TEMPS: string[] = [];
 
 /** A real folder plus a symlink naming it, both under one throwaway directory. */
 function folder(): { real: string; link: string } {
-	const dir = mkdtempSync(join(tmpdir(), "squire-paseo-cwd-"));
+	const dir = scratchDir("squire-paseo-cwd-");
 	TEMPS.push(dir);
 	const real = join(dir, "work");
 	mkdirSync(real);

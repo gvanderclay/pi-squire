@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
@@ -8,8 +7,9 @@ import { clearMarks, type Mark, recordProactive } from "../src/limits.ts";
 import { agentModels, chooseModel, fallbackNote, modelIds, modelProblem } from "../src/model-choice.ts";
 import type { Proactive } from "../src/usage.ts";
 import { testAgent } from "./delegate-fixtures.ts";
+import { scratchDir } from "./scratch.ts";
 
-const root = mkdtempSync(join(tmpdir(), "squire-model-choice-"));
+const root = scratchDir("squire-model-choice-");
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = root;
 beforeEach(() => writeFileSync(join(root, "pi-squire-limits.json"), "[]"));

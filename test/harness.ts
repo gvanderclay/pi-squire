@@ -5,10 +5,10 @@
 // `memorySession` runs the same session on the in-memory host instead.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach } from "node:test";
+import fs, { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
+import { after, afterEach, mock } from "node:test";
 
 import {
 	CustomEditor,
@@ -28,9 +28,10 @@ import { placementProject } from "../src/window-placement.ts";
 import { FakeTmux } from "./fake-tmux.ts";
 import { FakeUsage } from "./fake-usage.ts";
 import { MemoryHost } from "./memory-host.ts";
+import { scratchDir, scratchRoot } from "./scratch.ts";
 
 /** A throwaway root for this test file; `PI_CODING_AGENT_DIR` points inside it. */
-export const root = mkdtempSync(join(tmpdir(), "delegate-test-"));
+export const root = scratchDir("delegate-test-");
 export const agentDir = join(root, "agent");
 /** The global agents folder, `<agent dir>/agents`. */
 export const rosterDir = join(agentDir, "agents");
@@ -86,7 +87,25 @@ export async function closeSessions(): Promise<void> {
 }
 // IPC fixtures import this helper too, but must not start node:test's root runner.
 // TreeProcess marks those children explicitly; NODE_TEST_CONTEXT is inherited there.
-if (!process.env.SQUIRE_TEST_AGENT_DIR) afterEach(closeSessions);
+if (!process.env.SQUIRE_TEST_AGENT_DIR) {
+	afterEach(closeSessions);
+	// Pi's core/trust-manager.js walks to / even with an isolated HOME. Keep
+	// the developer's ancestor skill directories out of the fixture filesystem.
+	const external = new Set<string>();
+	for (let dir = dirname(scratchRoot); dir !== dirname(dir); dir = dirname(dir)) {
+		const skills = join(dir, ".agents", "skills");
+		if (fs.existsSync(skills)) external.add(skills);
+	}
+	if (external.size) {
+		const exists = fs.existsSync;
+		const view = mock.method(fs, "existsSync", (path: fs.PathLike) => !external.has(String(path)) && exists(path));
+		syncBuiltinESMExports();
+		after(() => {
+			view.mock.restore();
+			syncBuiltinESMExports();
+		});
+	}
+}
 export const cleanup = async () => {
 	await closeSessions();
 	rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

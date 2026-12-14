@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createTmuxClient, navigationVerbs, type TmuxNavigation } from "../src/tmux.ts";
 import { FakeTmux } from "./fake-tmux.ts";
+import { scratchDir } from "./scratch.ts";
 
 test("show finds the current session's client before revalidation and switches only afterward", async () => {
 	const tmux = new FakeTmux();
@@ -104,7 +104,7 @@ test("unavailable checks environment alone synchronously, and environment before
 });
 
 test("real adapter show, peek and availability keep the exact tmux command budget", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "squire-navigation-verbs-"));
+	const dir = scratchDir("squire-navigation-verbs-");
 	const saved = { path: process.env.PATH, pane: process.env.TMUX_PANE, tmux: process.env.TMUX };
 	try {
 		writeFileSync(

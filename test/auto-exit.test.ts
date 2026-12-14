@@ -5,7 +5,7 @@
 // typed or stopped a run. `/auto-exit` inside the delegate turns it back on.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, type TestContext, test } from "node:test";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -15,6 +15,7 @@ import { taskStatePath } from "../src/task-store.ts";
 import { agentDir, agentFile, cleanup, resetRoot, type SessionOptions, session, writeAgent } from "./harness.ts";
 import { HerdrWire } from "./herdr-adapter-fixture.ts";
 import { FakePaseo } from "./paseo-fixture.ts";
+import { scratchDir } from "./scratch.ts";
 
 beforeEach(() => resetRoot());
 after(() => cleanup());
@@ -243,8 +244,7 @@ const PASEO_AGENT = "42c2a464-e9de-45fd-961a-ef84ea1bf589";
 
 /** A real SDK client with only its daemon transport mocked, scoped to this test. */
 function paseo(t: TestContext, options: SessionOptions = {}) {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const home = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-exit-"));
+	const home = scratchDir("paseo-exit-");
 	writeFileSync(join(home, "paseo.pid"), JSON.stringify({ listen: "127.0.0.1:1" }));
 	writeFileSync(join(home, "local-credential"), "not-a-real-credential");
 	const oldHome = process.env.PASEO_HOME;

@@ -3,29 +3,18 @@
 // coordinator Paseo did not start, and ignoring presentation ids.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { WindowOpenError, type WindowSpec } from "../src/host.ts";
 import { createPaseoHost } from "../src/paseo.ts";
 import { PASEO_PROMPT_ENV, PASEO_TOOLS_ENV, PASEO_TRUST_ENV } from "../src/paseo-child.ts";
 import { paseoLaunch, paseoStartProblem } from "../src/paseo-launch.ts";
 import { paseoLocator } from "../src/paseo-locator.ts";
 import { FakePaseo } from "./paseo-fixture.ts";
+import { scratchDir } from "./scratch.ts";
 
-const DIRS: string[] = [];
-after(() => {
-	for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });
-});
-
-function scratch(): string {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const dir = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-launch-"));
-	DIRS.push(dir);
-	return dir;
-}
-
-const DIR = scratch();
+const DIR = scratchDir("paseo-launch-");
 const PROMPT = join(DIR, "prompt.md");
 writeFileSync(PROMPT, "the delegate's instructions");
 const AGENT = randomUUID();

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type TreeIntent, type TreeState, treeCounts } from "../src/tree-registry.ts";
+import { scratchDir } from "./scratch.ts";
 import { TreeProcess } from "./tree-process-harness.ts";
 
 const intent = (id: string, parent = "coordinator-a", root = "root"): TreeIntent => ({
@@ -20,7 +20,7 @@ const intent = (id: string, parent = "coordinator-a", root = "root"): TreeIntent
 	},
 });
 async function isolated(body: (dir: string, a: TreeProcess, b: TreeProcess) => Promise<void>): Promise<void> {
-	const dir = mkdtempSync(join(tmpdir(), "squire-tree-process-"));
+	const dir = scratchDir("squire-tree-process-");
 	const a = new TreeProcess(dir),
 		b = new TreeProcess(dir);
 	try {

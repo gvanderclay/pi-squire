@@ -2,19 +2,19 @@
 // The optional API path also exercises the unpacked bundle in a flat npm install.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { createPaseoApi as CreateApi } from "../../src/paseo-api.ts";
+import { scratchDir, scratchRoot } from "../scratch.ts";
 
-mkdirSync(".scratch/tmp", { recursive: true });
-const home = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-node-"));
-const bound = join(process.cwd(), ".scratch", `b-${randomUUID().slice(0, 8)}`);
-const stale = join(process.cwd(), ".scratch", `s-${randomUUID().slice(0, 8)}`);
-const live = join(process.cwd(), ".scratch", `l-${randomUUID().slice(0, 8)}`);
+const home = scratchDir("paseo-node-");
+const bound = join(scratchRoot, `b-${randomUUID().slice(0, 8)}`);
+const stale = join(scratchRoot, `s-${randomUUID().slice(0, 8)}`);
+const live = join(scratchRoot, `l-${randomUUID().slice(0, 8)}`);
 const apiUrl = process.argv[2]
 	? pathToFileURL(resolve(process.argv[2]))
 	: new URL("../../src/paseo-api.ts", import.meta.url);

@@ -1,32 +1,28 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire, registerHooks, syncBuiltinESMExports } from "node:module";
 import { createServer, type Socket } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { after, type TestContext, test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createHostAdmission } from "../src/host-admission.ts";
 import { createPaseoHost } from "../src/paseo.ts";
 import { createPaseoApi } from "../src/paseo-api.ts";
 import { daemonAvailability } from "../src/paseo-availability.ts";
+import { scratchDir, scratchRoot } from "./scratch.ts";
 
-const dirs: string[] = [];
 function home(value?: unknown): string {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const dir = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-availability-"));
-	dirs.push(dir);
+	const dir = scratchDir("paseo-availability-");
 	if (value !== undefined) writeFileSync(join(dir, "paseo.pid"), JSON.stringify(value));
 	writeFileSync(join(dir, "local-credential"), "test");
 	return dir;
 }
-after(() => {
-	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
+
 async function listening() {
 	const sockets = new Set<Socket>();
 	const server = createServer((socket) => {
@@ -364,9 +360,7 @@ test("fresh SDK Node transport resolves dependencies after stale socket removal 
 
 function socketPath(): string {
 	// macOS Unix paths are limited to 104 bytes, so do not put these inside a home.
-	const path = join(process.cwd(), ".scratch", `s-${randomUUID().slice(0, 8)}`);
-	dirs.push(path);
-	return path;
+	return join(scratchRoot, `s-${randomUUID().slice(0, 8)}`);
 }
 
 test("Unix listen checks dead pids before parsing and probes live refused/missing sockets SDK-free", async () => {

@@ -23,13 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      # A fresh HOME and no Pi env vars, so a test that leans on the
-      # developer's own agent dir or state fails here.
-      - name: test
-        run: |
-          export HOME="$(mktemp -d)"
-          unset PI_CODING_AGENT_DIR XDG_STATE_HOME
-          pnpm test
+      - run: pnpm test
 
   pack:
     runs-on: ubuntu-24.04

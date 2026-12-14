@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { admitRouting } from "../src/routing-state.ts";
 import { frozenRoute, MODEL_A, MODEL_B } from "./routing-fixtures.ts";
+import { scratchDir } from "./scratch.ts";
 
-const root = mkdtempSync(join(tmpdir(), "routing-state-"));
+const root = scratchDir("routing-state-");
 process.env.PI_CODING_AGENT_DIR = root;
 after(() => rmSync(root, { recursive: true, force: true }));
 test("failed validation and previews do not consume a turn, admitted calls durably alternate per root/pool", () => {

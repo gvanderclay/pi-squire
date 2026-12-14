@@ -2,12 +2,13 @@
 // Faults live at the CLI boundary; all non-faulted calls execute real tmux.
 // No user server is addressed, even by commands nested in the test program.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { createTmuxClient, type WindowRecord, windowLocator, windowPresentation } from "../src/tmux.ts";
 import { askToClose, askWindowStates } from "../src/window-state.ts";
 import type { AdapterContract, AdapterFixture } from "./adapter-contract.ts";
+import { scratchDir } from "./scratch.ts";
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -21,7 +22,7 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
 
 export async function tmuxAdapter(): Promise<AdapterFixture> {
 	const real = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
-	const dir = mkdtempSync(join(tmpdir(), "squire-adapter-"));
+	const dir = scratchDir("tm-");
 	const socket = join(dir, "tmux.sock");
 	const failedAsk = join(dir, "fail-ask");
 	const ambiguous = join(dir, "ambiguous");

@@ -14,7 +14,14 @@ pnpm check   # lint, typecheck and tests, as CI runs them
 
 The package has no build step. The tests under
 `test/` are not loaded by Pi and not published to npm. Run one test file with
-`node --test test/hooks.test.ts`. After changing `package.json` `files`,
+`node --test test/hooks.test.ts` or `pnpm test test/hooks.test.ts`.
+
+Use `scratchDir` from `test/scratch.ts` for filesystem fixtures. A test run
+owns a fresh home and temporary directory under `.scratch/tmp/run-*`, shared
+with its subprocesses and removed on exit. After a hard crash, remove only
+the abandoned run’s directory, not the shared `.scratch/tmp/` folder.
+
+After changing `package.json` `files`,
 adding a file under `src/`, or adding or renaming a page in `docs/`, run
 `node scripts/check-pack.mjs`: it checks the file list `npm pack` would
 publish (every top-level `docs/*.md` page, nothing under a `docs/` subfolder),

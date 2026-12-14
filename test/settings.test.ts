@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import {
@@ -16,8 +15,9 @@ import {
 	windowSettings,
 	worktreeSettings,
 } from "../src/settings.ts";
+import { scratchDir } from "./scratch.ts";
 
-const agentDir: string = mkdtempSync(join(tmpdir(), "squire-settings-"));
+const agentDir: string = scratchDir("squire-settings-");
 const file: string = squireSettingsFile(agentDir);
 after(() => rmSync(agentDir, { recursive: true, force: true }));
 beforeEach(() => {

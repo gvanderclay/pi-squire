@@ -2,7 +2,8 @@
 // SQUIRE_REAL_TMUX=1 node --test test/widget-ancestor-real.test.ts
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +12,9 @@ import { writeIdentity } from "../src/identity.ts";
 import { paneLocator } from "../src/tmux.ts";
 import type { LiveLocator } from "../src/widget-live.ts";
 import { agentDir, cleanup } from "./harness.ts";
+import { scratchDir, scratchRoot } from "./scratch.ts";
 import { TreeProcess } from "./tree-process-harness.ts";
+import { stopAncestors } from "./widget-ancestor-teardown.ts";
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 async function until<T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> {
@@ -27,8 +30,7 @@ async function until<T>(read: () => Promise<T>, accept: (value: T) => boolean): 
 test("real private tmux: attached-client root switch, exact pane/server scope, rename and moved-window reattachment", {
 	skip: process.env.SQUIRE_REAL_TMUX !== "1",
 }, async () => {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const dir = mkdtempSync(join(process.cwd(), ".scratch/tmp/widget-ancestor-"));
+	const dir = scratchDir("tm-");
 	const socket = "./tmux.sock";
 	const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
 	const saved = { path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
@@ -173,16 +175,8 @@ test("real private tmux: attached-client root switch, exact pane/server scope, r
 			`Squire navigation must not create/kill windows: ${commands.join("\n")}`,
 		);
 	} finally {
-		for (const worker of workers) {
-			try {
-				await worker.command("shutdown");
-			} finally {
-				await worker.kill();
-			}
-		}
-		attached?.kill("SIGHUP");
 		try {
-			run("kill-server");
+			await stopAncestors(workers, attached, () => run("kill-server"));
 		} finally {
 			if (saved.path === undefined) delete process.env.PATH;
 			else process.env.PATH = saved.path;
@@ -195,3 +189,50 @@ test("real private tmux: attached-client root switch, exact pane/server scope, r
 		}
 	}
 });
+
+test("worker shutdown rejection leaves no workers, client, private tmux server or files", {
+	skip: process.env.SQUIRE_REAL_TMUX !== "1",
+}, async () => {
+	const sentinel = join(scratchDir("concurrent-"), "keep");
+	writeFileSync(sentinel, "other run");
+	const child = spawn(process.execPath, ["scripts/run-tests.ts", "test/fixtures/widget-shutdown.ts"], {
+		env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+		timeout: 30000,
+	});
+	let output = "";
+	child.stderr.on("data", (chunk) => {
+		output += chunk;
+	});
+	child.stdout.on("data", (chunk) => {
+		output += chunk;
+	});
+	const [status] = await once(child, "close");
+	assert.equal(status, 1, output);
+	assert.match(output, /not booted/);
+	assert.doesNotMatch(output, /emergency cleanup needed/);
+	const report = /shutdown: (\{.*\})/.exec(output);
+	assert.ok(report, output);
+	const { dir, pids } = JSON.parse(report[1]) as { dir: string; pids: number[] };
+	assert.notEqual(dir, scratchRoot);
+	assert.equal(readFileSync(sentinel, "utf8"), "other run");
+	assert.equal(existsSync(dir), false, dir);
+	await assertStopped(pids);
+});
+
+async function assertStopped(pids: number[]): Promise<void> {
+	for (const pid of pids) {
+		assert.ok(Number.isInteger(pid) && pid > 0);
+		await until(
+			async () => {
+				try {
+					process.kill(pid, 0);
+					return pid;
+				} catch (error) {
+					assert.equal((error as NodeJS.ErrnoException).code, "ESRCH");
+					return undefined;
+				}
+			},
+			(alive) => alive === undefined,
+		);
+	}
+}

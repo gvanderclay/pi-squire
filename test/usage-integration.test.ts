@@ -2,13 +2,14 @@
 // stubbed. It never reaches the network, and puts `fetch` back afterwards.
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 
 import { createUsageClient } from "../src/usage.ts";
 import { agentDir, agentFile, cleanup, resetRoot, session, writeAgent } from "./harness.ts";
+import { scratchDir } from "./scratch.ts";
 
 const realFetch = globalThis.fetch;
 const URL_ = "https://opencode.ai/zen/go/v1/usage";
@@ -20,7 +21,7 @@ const FULL = {
 	},
 };
 const realEnv = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
-const tmp = mkdtempSync(join(tmpdir(), "squire-usage-"));
+const tmp = scratchDir("squire-usage-");
 const claudeDir = join(tmp, "config");
 const bin = join(tmp, "bin");
 const argsFile = join(tmp, "claude-args");
@@ -168,7 +169,7 @@ const claudeRan = async () => {
 
 test("with CLAUDE_CONFIG_DIR unset, `claude` runs only once ~/.claude exists", async (t) => {
 	const realHome = process.env.HOME;
-	const home = mkdtempSync(join(tmpdir(), "squire-home-"));
+	const home = scratchDir("squire-home-");
 	t.after(() => {
 		if (realHome === undefined) delete process.env.HOME;
 		else process.env.HOME = realHome;

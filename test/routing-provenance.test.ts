@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { StartedRecorded } from "../src/results.ts";
@@ -15,8 +14,9 @@ import { validateRoutingMetadata } from "../src/routing-restore.ts";
 import { parseRuntimeRouting } from "../src/routing-runtime.ts";
 import type { ServedModel } from "../src/routing-types.ts";
 import { frozenRoute, MODEL_A, MODEL_B, policy } from "./routing-fixtures.ts";
+import { scratchDir } from "./scratch.ts";
 
-const root = mkdtempSync(join(tmpdir(), "squire-provenance-"));
+const root = scratchDir("squire-provenance-");
 after(() => rmSync(root, { recursive: true, force: true }));
 function file(name: string, entries: object[]): string {
 	const path = join(root, `${name}.jsonl`);

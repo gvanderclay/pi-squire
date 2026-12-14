@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,34 @@ import { fileURLToPath } from "node:url";
 import { agentDir, cleanup, closeSessions, FAKE_MODELS, resetRoot, root, session } from "./harness.ts";
 
 after(cleanup);
+
+for (const outcome of ["passing", "failing", "interrupted"]) {
+	test(`${outcome} test run cleans up only its own temporary files`, () => {
+		const outside = mkdtempSync(join(root, "caller-"));
+		writeFileSync(join(outside, "keep"), "unrelated");
+		const runner = outcome === "interrupted" ? [] : ["scripts/run-tests.ts"];
+		const child = spawnSync(process.execPath, [...runner, "test/fixtures/scratch-run.ts"], {
+			env: {
+				...process.env,
+				NODE_TEST_CONTEXT: undefined,
+				TMPDIR: outside,
+				SQUIRE_FIXTURE_OUTCOME: outcome,
+			},
+			encoding: "utf8",
+			timeout: 30000,
+		});
+		assert.equal(child.error, undefined);
+		const output = child.stdout + child.stderr;
+		if (outcome === "interrupted") assert.equal(child.signal, "SIGTERM", output);
+		else assert.equal(child.status, outcome === "passing" ? 0 : 1, output);
+		if (outcome === "failing") assert.match(output, /intentional fixture failure/);
+		const dir = /scratch: ([^\r\n]+)/.exec(output)?.[1];
+		assert.ok(dir, output);
+		assert.deepEqual(readdirSync(outside), ["keep"]);
+		assert.equal(dirname(dir), join(import.meta.dirname, "../.scratch/tmp"));
+		assert.equal(existsSync(dir), false, dir);
+	});
+}
 
 test("an IPC fixture can import the harness without starting the test runner", () => {
 	const child = spawnSync(process.execPath, [fileURLToPath(new URL("./fixtures/harness-import.ts", import.meta.url))], {

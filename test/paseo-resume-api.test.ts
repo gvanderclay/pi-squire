@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, type TestContext, test } from "node:test";
+import { type TestContext, test } from "node:test";
 import type { PaseoAgent } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { WindowOpenError } from "../src/host.ts";
 import { createPaseoApi, type PaseoResumeInput } from "../src/paseo-api.ts";
-
-const dirs: string[] = [];
-after(() => {
-	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
+import { scratchDir } from "./scratch.ts";
 
 function fixture(t: TestContext) {
-	mkdirSync(".scratch/tmp", { recursive: true });
-	const home = mkdtempSync(join(process.cwd(), ".scratch/tmp/paseo-resume-api-"));
-	dirs.push(home);
+	const home = scratchDir("paseo-resume-api-");
 	writeFileSync(join(home, "paseo.pid"), JSON.stringify({ pid: process.pid, listen: "127.0.0.1:1" }));
 	writeFileSync(join(home, "local-credential"), "private-test-credential");
 	const input: PaseoResumeInput = {

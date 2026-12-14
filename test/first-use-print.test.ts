@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./scratch.ts";
 
 test("real Pi print/JSON command diagnostics use stderr without messages or a model run", { timeout: 90_000 }, () => {
-	const home = mkdtempSync(join(tmpdir(), "squire-first-print-"));
+	const home = scratchDir("squire-first-print-");
 	const env = Object.fromEntries(
 		Object.entries(process.env).filter(([key]) => !/^(PI_|TMUX|HERDR|PASEO_|REX_)/.test(key)),
 	);

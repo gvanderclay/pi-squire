@@ -3,8 +3,7 @@
 // A future adapter supplies this small driver plus fault/lifecycle controls.
 // Placement, tmux commands and locator encodings belong in backend-specific tests.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { DelegateHost, OpenedWindow, StartKind, WindowSpec } from "../src/host.ts";
@@ -18,6 +17,7 @@ import {
 } from "../src/locators.ts";
 import type { ShowResult, WindowRecord } from "../src/tmux.ts";
 import type { WindowState } from "../src/window-state.ts";
+import { scratchDir } from "./scratch.ts";
 
 export type AdapterContract = {
 	open(name: string): Promise<WindowRecord>;
@@ -428,7 +428,7 @@ export function adapterConformance(
 		if (!f.host.requiresSessionGuard) return;
 		assert.equal(typeof f.host.guardSession, "function", "a host that needs a guard must provide one");
 		assert.ok(f.holdSession, "the fixture must model another live Pi for a guarding host");
-		const dir = mkdtempSync(join(tmpdir(), "squire-guard-"));
+		const dir = scratchDir("squire-guard-");
 		try {
 			const session = { path: join(dir, "session.jsonl"), id: "contract-guarded-session" };
 			await f.host.guardSession!(record, session, f.host);

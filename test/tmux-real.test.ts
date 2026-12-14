@@ -3,27 +3,19 @@
 // Run: SQUIRE_REAL_TMUX=1 node --test test/tmux-real.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createTmuxClient, type TmuxClient } from "../src/tmux.ts";
+import { scratchDir } from "./scratch.ts";
 
 type Fixture = { dir: string; run: (...args: string[]) => string; client: TmuxClient };
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 async function isolated(body: (fixture: Fixture) => Promise<void>): Promise<void> {
 	const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
-	const dir = mkdtempSync(join(tmpdir(), "squire-real-"));
+	const dir = scratchDir("tm-");
 	const socket = join(dir, "tmux.sock");
 	const saved = { path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
 	const run = (...args: string[]): string =>

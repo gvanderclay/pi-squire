@@ -1,7 +1,7 @@
 // Reusable multi-instance protocol harness: independent squire/mail runtimes,
 // shared isolated XDG mail root, fake Pi lifecycle and fake tmux only.
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -11,12 +11,10 @@ import { root, type SessionOptions, session } from "./harness.ts";
 // The package has no exports entry; Pi also loads this manifest-declared file.
 // Node strips TS outside node_modules only. Copy the installed minimum-release
 // source unchanged, with dependencies resolving to this worktree's installation.
-const packageRoot: string = fileURLToPath(new URL("../node_modules/pi-session-mail/", import.meta.url));
-const copy: string = join(root, "provider");
-cpSync(packageRoot, copy, { recursive: true });
-symlinkSync(fileURLToPath(new URL("../node_modules/", import.meta.url)), join(root, "node_modules"), "dir");
-export const provider: (pi: ExtensionAPI) => void = (await import(pathToFileURL(join(copy, "src", "index.ts")).href))
-	.default;
+const source = fileURLToPath(new URL("../node_modules/pi-session-mail/src/", import.meta.url));
+const copy = join(root, "provider");
+cpSync(source, copy, { recursive: true });
+export const provider: (pi: ExtensionAPI) => void = (await import(pathToFileURL(join(copy, "index.ts")).href)).default;
 process.env.XDG_STATE_HOME = join(root, "mail-state");
 // pi-session-mail prefers PI_SESSION_MAIL_ROOT; an inherited one would move the mail out of root.
 delete process.env.PI_SESSION_MAIL_ROOT;

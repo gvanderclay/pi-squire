@@ -2,7 +2,7 @@
 // command load only inside a call, so a tmux coordinator loads neither.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -97,6 +97,7 @@ async function clientFor(home: string): Promise<PaseoClient> {
 	const address = descriptor(home, "connect");
 	if ("state" in address) throw new Error(address.reason);
 	const { listen } = address;
+	const socketPath = address.ownerEndpoint ?? ("path" in address ? address.path : undefined);
 	// Node 22.19 can preserve the pnpm symlink after rmSync removes a stale
 	// Unix socket, even without module hooks. See the stale-socket regression
 	// in test/paseo-availability.test.ts. Canonicalize both public SDK entries
@@ -104,24 +105,27 @@ async function clientFor(home: string): Promise<PaseoClient> {
 	const sdkUrl = (specifier: string): string =>
 		pathToFileURL(realpathSync(new URL(import.meta.resolve(specifier)))).href;
 	const { createPaseoClient } = (await import(sdkUrl("@getpaseo/client"))) as typeof import("@getpaseo/client");
-	// The default browser transport cannot open Unix sockets. The installed
-	// 0.15.4 node export supports them via createHostTransportFactory.
-	const transportFactory =
-		"path" in address
-			? (
-					(await import(sdkUrl("@getpaseo/client/node"))) as typeof import("@getpaseo/client/node")
-				).createHostTransportFactory(address.path)
-			: undefined;
+	// The default browser transport cannot open Unix sockets; @getpaseo/client/node
+	// opens both Paseo 0.22+ ownerEndpoint sockets and legacy Unix listen paths.
+	const transportFactory = socketPath
+		? (
+				(await import(sdkUrl("@getpaseo/client/node"))) as typeof import("@getpaseo/client/node")
+			).createHostTransportFactory(socketPath)
+		: undefined;
+	// Paseo 0.22+ authenticates local owners through `ownerEndpoint` without a
+	// credential file. Keep `legacyLocalCredential` only for older daemons and
+	// fixtures that publish `listen` + `local-credential` without an owner socket.
+	const credentialFile = join(home, "local-credential");
+	const legacyLocalCredential =
+		!address.ownerEndpoint && existsSync(credentialFile) ? readFileSync(credentialFile, "utf8").trim() : undefined;
 	const config = {
-		url: "path" in address ? "ws://host-connector/ws" : `ws://${listen}/ws`,
+		url: socketPath ? "ws://host-connector/ws" : `ws://${listen}/ws`,
 		...(transportFactory ? { transportFactory } : {}),
 		connectTimeoutMs: CONNECT_TIMEOUT_MS,
 		// One call owns one connection, so a daemon that drops must fail the call:
 		// reconnect would leave `connect` waiting on a daemon that is gone.
 		reconnect: { enabled: false },
-		// The daemon's local credential is not in the published config type
-		// (0.15.4 dist/index.d.ts), but its transport reads this option.
-		localCredential: (): string => readFileSync(join(home, "local-credential"), "utf8").trim(),
+		...(legacyLocalCredential ? { legacyLocalCredential } : {}),
 	} as PaseoClientConfig;
 	return createPaseoClient(config);
 }
@@ -297,9 +301,14 @@ async function workspaceFor(
 	// Several workspaces can back the same folder, and activity reorders the
 	// listing. All launchers must choose the same anchor for their shared key.
 	const main = open
-		.filter((workspace) => workspace.workspaceDirectory && realPath(workspace.workspaceDirectory) === mainRoot)
+		.filter(
+			(workspace) =>
+				workspace.projectId !== null &&
+				workspace.workspaceDirectory &&
+				realPath(workspace.workspaceDirectory) === mainRoot,
+		)
 		.sort((a, b) => a.id.localeCompare(b.id))[0];
-	if (main === undefined) return opened();
+	if (main === undefined || main.projectId === null) return opened();
 	// A shared daemon key arbitrates concurrent first launches; create alone
 	// never deduplicates directories (0.15.4 CreationService, handleWorkspaceCreation).
 	const key = createHash("sha256")

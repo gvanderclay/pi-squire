@@ -9,10 +9,12 @@ export type PaseoAvailability = { state: "available" } | { state: "absent" | "am
 const pidFile = (home: string): string => join(home, "paseo.pid");
 const CONNECT_TIMEOUT_MS = 10_000;
 
-// Paseo 0.15.4 server/server/pid-lock.js acquirePidLock writes pid and nullable
-// listen; an unpublished address stays ambiguous unless its pid is dead.
-// Older listen-only records are probed.
-type DaemonDescriptor = { listen: string } & ({ host: string; port: number } | { path: string });
+// Paseo 0.22+ publishes `ownerEndpoint` (Unix socket) alongside `listen`;
+// older 0.15.4 daemons write `pid` and nullable `listen` only.
+type DaemonDescriptor = { listen: string; ownerEndpoint?: string } & (
+	| { host: string; port: number }
+	| { path: string }
+);
 type HostIdentity = { hostname?: unknown; bootId?: unknown };
 export function descriptor(
 	home: string,
@@ -28,17 +30,36 @@ export function descriptor(
 	}
 	return parseDescriptor(home, value, mode);
 }
+const ownerSocketOf = (value: unknown): string | undefined =>
+	typeof value === "string" && value.startsWith("/") && !value.includes("\0") ? value : undefined;
+
+const resolveWithOwner = (
+	home: string,
+	listen: unknown,
+	ownerSocket: string | undefined,
+): DaemonDescriptor | Exclude<PaseoAvailability, { state: "available" }> => {
+	if (ownerSocket && (listen === null || listen === undefined))
+		return { listen: ownerSocket, path: ownerSocket, ownerEndpoint: ownerSocket };
+	if (listen === null || listen === undefined) return unpublished(home);
+	const parsed = parseListen(home, listen);
+	return "state" in parsed || !ownerSocket ? parsed : { ...parsed, ownerEndpoint: ownerSocket };
+};
+
 function parseDescriptor(
 	home: string,
 	value: unknown,
 	mode: "cleanup" | "admission" | "connect",
 ): DaemonDescriptor | Exclude<PaseoAvailability, { state: "available" }> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return malformed(home);
-	const { listen, pid, ...identity } = value as HostIdentity & { listen?: unknown; pid?: unknown };
+	const { listen, ownerEndpoint, pid, ...identity } = value as HostIdentity & {
+		listen?: unknown;
+		ownerEndpoint?: unknown;
+		pid?: unknown;
+	};
+	const ownerSocket = ownerSocketOf(ownerEndpoint);
 	// Connection/authentication, unlike absence classification, must not depend
 	// on whether this process can verify the daemon's pid namespace or host.
-	if (mode === "connect")
-		return listen === null || listen === undefined ? unpublished(home) : parseListen(home, listen);
+	if (mode === "connect") return resolveWithOwner(home, listen, ownerSocket);
 	if (pid !== undefined && (!Number.isSafeInteger(pid) || Number(pid) <= 0)) return malformed(home);
 	// A stale pid proves absence even before an address was published, or when
 	// listen is a Unix socket path (bootstrap.js formatListenTarget).
@@ -46,8 +67,7 @@ function parseDescriptor(
 	// Admission must not spawn an identity lookup. A refused socket is still
 	// positive absence even if a dead pid belongs to an unverified host.
 	if (stopped && (mode === "cleanup" || stopped.state === "absent")) return stopped;
-	if (listen === null && typeof pid === "number") return unpublished(home);
-	return parseListen(home, listen);
+	return resolveWithOwner(home, listen, ownerSocket);
 }
 function parseListen(
 	home: string,
@@ -136,11 +156,15 @@ const malformed = (home: string): Exclude<PaseoAvailability, { state: "available
  * (0.15.4 daemon-client.js onError/describeTransportError). Never infer absence
  * from an authentication failure, timeout, or generic transport error.
  */
+const connectionTarget = (address: DaemonDescriptor): { path: string } | { host: string; port: number } => {
+	if (address.ownerEndpoint !== undefined) return { path: address.ownerEndpoint };
+	if ("path" in address) return { path: address.path };
+	return { host: address.host, port: address.port };
+};
+
 function probe(address: DaemonDescriptor): Promise<PaseoAvailability> {
 	return new Promise((resolve) => {
-		const socket = createConnection(
-			"path" in address ? { path: address.path } : { host: address.host, port: address.port },
-		);
+		const socket = createConnection(connectionTarget(address));
 		const finish = (state: PaseoAvailability): void => {
 			clearTimeout(timer);
 			socket.destroy();

@@ -1,6 +1,6 @@
 {
 	"name": "pi-squire",
-	"version": "0.40.1",
+	"version": "0.40.2",
 	"description": "Run background Pi delegates in tmux, Herdr, Rex or Paseo, get results back, and isolate checkouts with optional managed worktrees",
 	"keywords": [
 		"pi-package",

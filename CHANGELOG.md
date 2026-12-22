@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.40.2] - 2026-12-22
+
 ### Fixed
 
 - Usage-limit tracking now treats `google-ai-ultra` and `agy-native` as
@@ -2200,7 +2202,8 @@ author's dotfiles; the changes below are against that copy.
 
 - The published file list includes `child.ts`, which `index.ts` imports.
 
-[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.40.1...HEAD
+[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.40.2...HEAD
+[0.40.2]: https://github.com/gvanderclay/pi-squire/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/gvanderclay/pi-squire/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/gvanderclay/pi-squire/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/gvanderclay/pi-squire/compare/v0.38.0...v0.39.0

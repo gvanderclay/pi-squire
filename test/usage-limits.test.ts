@@ -1261,17 +1261,62 @@ test("Antigravity real quota errors retain their stated compound reset delay", (
 	assert.equal(classify("429: RESOURCE_EXHAUSTED: Resource has been exhausted (e.g. check quota).", START), undefined);
 });
 
-test("an Agy resource-exhausted error falls back without recording a quota mark", async (t) => {
+test("Google AI Ultra monthly allowance errors classify with day/hour reset delays and mark the whole provider", async (t) => {
 	clock(t);
-	const delegate = fallbackDelegate("beta/other-model");
+	const DAY = 24 * 60 * 60_000;
+	const HOUR = 60 * 60_000;
+	const MIN = 60_000;
+	assert.deepEqual(
+		classify(
+			"You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h. Learn more: https://ai.dev/connect",
+			START,
+		),
+		{ resetAt: START + 12 * DAY + 4 * HOUR },
+	);
+	assert.deepEqual(
+		classify("Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then.", START),
+		{ resetAt: START + 5 * HOUR + 18 * MIN },
+	);
+
+	const ultraModels = [
+		{ provider: "google-ai-ultra", id: "gemini-4-neon", cost: { input: 0, output: 0 } },
+		{ provider: "google-ai-ultra", id: "gemini-4-carbon", cost: { input: 0, output: 0 } },
+	];
+	writeAgent("ultra-carbon", agentFile({ ...AGENT, model: "google-ai-ultra/gemini-4-carbon" }));
+	const delegate = session({ parentEnv: "parent-x", parent: "delegation-ultra", extraModels: ultraModels });
+	delete process.env.PI_DELEGATE_PARENT;
 	await delegate.start();
 	await delegate.run("error", {
-		errorMessage: "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).",
-		provider: "agy-acp",
+		errorMessage: "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h.",
+		provider: "google-ai-ultra",
 		model: "gemini-4-neon",
 	});
-	assert.deepEqual(delegate.modelSets, ["beta/other-model"]);
-	assert.match(String(delegate.continuations[0].entries?.[0].content), /returned a resource-exhausted error/);
-	assert.deepEqual(marks(), []);
-	assert.equal(delegate.shutdowns(), 0);
+	await delegate.shutdown();
+
+	assert.equal(marks()[0].scope, "google-ai-ultra");
+	assert.equal(marks()[0].clearsAt, START + 12 * DAY + 4 * HOUR);
+	const p = memorySession({ extraModels: ultraModels });
+	await p.start();
+	await assert.rejects(
+		p.toolCall("delegate", { agent: "ultra-carbon", task: "t" }),
+		/google-ai-ultra\/gemini-4-carbon is usage-limited \(provider google-ai-ultra\)/,
+	);
+});
+
+test("an Agy resource-exhausted error falls back without recording a quota mark", async (t) => {
+	clock(t);
+	for (const [provider, errorMessage] of [
+		["agy-acp", "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota)."],
+		["agy-native", "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota)."],
+		["agy-native", "Antigravity rate limited: RESOURCE_EXHAUSTED (code 429): try again later."],
+	]) {
+		const delegate = fallbackDelegate("beta/other-model");
+		await delegate.start();
+		await delegate.run("error", { errorMessage, provider, model: "gemini-4-neon" });
+		assert.deepEqual(delegate.modelSets, ["beta/other-model"], provider);
+		assert.match(String(delegate.continuations[0].entries?.[0].content), /returned a resource-exhausted error/);
+		assert.deepEqual(marks(), [], provider);
+		assert.equal(delegate.shutdowns(), 0);
+		await delegate.shutdown();
+	}
 });

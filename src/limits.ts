@@ -68,9 +68,13 @@ function writeMarks(marks: Mark[]): void {
 	renameSync(temp, file);
 }
 
-/** Whether a model is free: an id ending in `-free`, or zero cost in the registry. */
+/** Subscription providers whose models list zero catalog cost yet share a plan quota. */
+const SHARED_QUOTA_PROVIDERS = new Set(["google-ai-ultra", "agy-native"]);
+
+/** Whether a model is free: an id ending in `-free`, or zero cost in the registry on a non-subscription provider. */
 export function isFree(models: Models, provider: string, id: string): boolean {
 	if (id.endsWith("-free")) return true;
+	if (SHARED_QUOTA_PROVIDERS.has(provider)) return false;
 	const cost = models.find(provider, id)?.cost;
 	return cost !== undefined && cost.input === 0 && cost.output === 0;
 }
@@ -91,11 +95,14 @@ export function activeMark(
 }
 
 const LIMIT_PATTERN =
-	/GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|insufficient_quota|quota exceeded|Individual quota reached|QUOTA_EXHAUSTED|subscription_sharing_usage_limit_exceeded|usage_limit_reached|usage limit reached|reached (?:their|your) .{0,40}usage limit|rate_limit_error/i;
+	/GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|Monthly .{0,40}allowance reached|insufficient_quota|quota exceeded|Individual quota reached|QUOTA_EXHAUSTED|subscription_sharing_usage_limit_exceeded|usage_limit_reached|usage limit reached|reached (?:their|your) .{0,40}(?:usage limit|allowance)|rate_limit_error/i;
 
 /** The reset time an error text states: "try again in N units", "retry after", or a `resets_at` field. */
 function statedReset(message: string, now: number): number | undefined {
-	const resetDelay = /\bresets in\s+((?:\d+(?:\.\d+)?(?:ms|s|m|h))+)(?=\s|[.,;]|$)/i.exec(message)?.[1];
+	const resetDelay =
+		/\bresets in\s+((?:\d+(?:\.\d+)?(?:ms|s|m|h|d))(?:\s*\d+(?:\.\d+)?(?:ms|s|m|h|d))*)(?=\s|[.,;)]|$)/i.exec(
+			message,
+		)?.[1];
 	if (resetDelay !== undefined) {
 		const delay = duration(resetDelay.toLowerCase());
 		if (delay !== undefined) return now + delay;
@@ -113,12 +120,13 @@ function statedReset(message: string, now: number): number | undefined {
 
 export type Response = { status: number; headers: Record<string, string> };
 
-const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: MINUTE, h: HOUR };
+const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: MINUTE, h: HOUR, d: 24 * HOUR };
 
-/** A duration string such as `1s` or `6m0s`, in milliseconds. */
+/** A duration string such as `1s`, `6m0s`, or `12d 4h`, in milliseconds. */
 function duration(text: string): number | undefined {
-	const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)];
-	return parts.length === 0 || parts.map((part) => part[0]).join("") !== text.trim()
+	const compact = text.replace(/\s+/g, "");
+	const parts = [...compact.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d)/g)];
+	return parts.length === 0 || parts.map((part) => part[0]).join("") !== compact
 		? undefined
 		: parts.reduce((sum, part) => sum + Number(part[1]) * UNIT_MS[part[2]], 0);
 }

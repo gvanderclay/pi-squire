@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Usage-limit tracking now treats `google-ai-ultra` and `agy-native` as
+  shared-quota subscription providers rather than per-model free tiers,
+  classifies Google AI Ultra monthly allowance messages and day/hour
+  compound reset delays (such as `Resets in 12d 4h`), and falls back on
+  transient `agy-native` `RESOURCE_EXHAUSTED` / `Antigravity rate limited`
+  errors without recording a quota mark.
+- Cached usage snapshots in routing now match pool-prefixed window labels
+  such as `Gemini 5h` and `Claude/GPT 7d` against the corresponding model
+  families.
+
 ## [0.40.1] - 2026-12-14
 
 ### Fixed

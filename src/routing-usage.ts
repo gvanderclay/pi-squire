@@ -56,11 +56,9 @@ export function createRoutingUsage(pi: Pick<ExtensionAPI, "events">): {
 					now - entry.observedAt > policy.usage.maxAgeMs
 				)
 					continue;
+				const modelId: string = model.slice(model.indexOf("/") + 1);
 				const windows: Window[] = entry.windows.filter(
-					(window) =>
-						(window.resetsAt === null || window.resetsAt > now) &&
-						(/^(?:[0-9]+[mhdw]|wk|mo)$/.test(window.label) ||
-							scopedApplies(window.label, { id: model.slice(model.indexOf("/") + 1) })),
+					(window) => (window.resetsAt === null || window.resetsAt > now) && windowApplies(window.label, modelId),
 				);
 				if (!windows.some((window) => window.percent !== null)) continue;
 				facts[model] = {
@@ -72,6 +70,18 @@ export function createRoutingUsage(pi: Pick<ExtensionAPI, "events">): {
 			return facts;
 		},
 	};
+}
+function windowApplies(label: string, modelId: string): boolean {
+	if (/^(?:[0-9]+[mhdw]|wk|mo)$/.test(label)) return true;
+	const prefixed = /^(.+?)\s+(?:[0-9]+[mhdw]|wk|mo)$/.exec(label);
+	if (prefixed) {
+		return prefixed[1]
+			.split("/")
+			.map((part) => part.trim())
+			.filter(Boolean)
+			.some((part) => scopedApplies(part, { id: modelId }));
+	}
+	return scopedApplies(label, { id: modelId });
 }
 function pressured(window: Window, now: number): boolean {
 	if (window.percent === null) return false;

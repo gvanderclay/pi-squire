@@ -175,6 +175,34 @@ test("cached usage snapshot adapter requires fresh account applicability; unknow
 	assert.deepEqual(adapter.read(p, now), {});
 });
 
+test("cached usage snapshot adapter matches pool-prefixed windows like Agy's Gemini and Claude/GPT pools", () => {
+	const events = createEventBus();
+	const adapter = createRoutingUsage({ events });
+	const p = policy();
+	p.models["agy-native/gemini-4-neon"] = { family: "google", data: "any" };
+	p.models["agy-native/claude-opus-5-5"] = { family: "anthropic", data: "any" };
+	p.models["agy-native/gpt-oss-120b-medium"] = { family: "openai", data: "any" };
+	p.usage = { maxAgeMs: 1000, applicableProviders: ["agy-native"] };
+	const now = 1_000_000;
+	events.emit("usage-status:snapshot", {
+		version: 1,
+		provider: "agy",
+		piProvider: "agy-native",
+		observedAt: now,
+		windows: [
+			{ label: "Gemini 5h", percent: 100, resetsAt: now + 60_000, windowMs: 5 * 3_600_000 },
+			{ label: "Gemini 7d", percent: 40, resetsAt: now + 60_000, windowMs: 7 * 86_400_000 },
+			{ label: "Claude/GPT 5h", percent: 10, resetsAt: now + 60_000, windowMs: 5 * 3_600_000 },
+			{ label: "Claude/GPT 7d", percent: 20, resetsAt: now + 60_000, windowMs: 7 * 86_400_000 },
+		],
+		unavailable: null,
+	});
+	const facts = adapter.read(p, now);
+	assert.equal(facts["agy-native/gemini-4-neon"]?.exhausted, true);
+	assert.equal(facts["agy-native/claude-opus-5-5"]?.exhausted, false);
+	assert.equal(facts["agy-native/gpt-oss-120b-medium"]?.exhausted, false);
+});
+
 test("slash launch and resume accept the same routing JSON, retaining the verbatim task", () => {
 	const json = JSON.stringify({ category: "bounded", data: "unknown" });
 	const quoted = JSON.stringify(json);

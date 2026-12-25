@@ -22,14 +22,14 @@ importers:
         specifier: 1.5.2
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7)
       '@earendil-works/pi-tui':
-        specifier: 1.5.2
-        version: 1.5.2
+        specifier: 1.11.0
+        version: 1.11.0
       '@types/node':
         specifier: 26.6.6
         version: 26.6.6
       pi-session-mail:
         specifier: 0.7.1
-        version: 0.7.1(@earendil-works/pi-coding-agent@1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7))(@earendil-works/pi-tui@1.5.2)(typebox@1.4.7)
+        version: 0.7.1(@earendil-works/pi-coding-agent@1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7))(@earendil-works/pi-tui@1.11.0)(typebox@1.4.7)
       typebox:
         specifier: 1.4.7
         version: 1.4.7
@@ -229,6 +229,10 @@ packages:
 
   '@earendil-works/pi-telemetry@1.5.2':
     resolution: {integrity: sha512-m+cumjIqNh1aMISi/9ttcG3ZOwIdriPbz/eMyWmRMJCGa/WcgY1RX4lrb7HvsHhSfI/JUeBESA4nOCr8C3y5ow==}
+    engines: {node: '>=22.19.0'}
+
+  '@earendil-works/pi-tui@1.11.0':
+    resolution: {integrity: sha512-9o02tJbfWlCpbwZUo/6F/r51kTbqIeM5VirJo2qA7mwbJiM1E6rwsBh465t81JD8vCPdRMSQo98Y3N3Wj/rAfg==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-tui@1.5.2':
@@ -1114,6 +1118,12 @@ snapshots:
 
   '@earendil-works/pi-telemetry@1.5.2': {}
 
+  '@earendil-works/pi-tui@1.11.0':
+    dependencies:
+      get-east-asian-width: 1.6.0
+      marked: 18.0.11
+      marked-cjk-friendly: 0.1.2(marked@18.0.11)
+
   '@earendil-works/pi-tui@1.5.2':
     dependencies:
       get-east-asian-width: 1.6.0
@@ -1476,10 +1486,10 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  pi-session-mail@0.7.1(@earendil-works/pi-coding-agent@1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7))(@earendil-works/pi-tui@1.5.2)(typebox@1.4.7):
+  pi-session-mail@0.7.1(@earendil-works/pi-coding-agent@1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7))(@earendil-works/pi-tui@1.11.0)(typebox@1.4.7):
     dependencies:
       '@earendil-works/pi-coding-agent': 1.5.2(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(ws@8.23.2)(zod@4.6.7)
-      '@earendil-works/pi-tui': 1.5.2
+      '@earendil-works/pi-tui': 1.11.0
       typebox: 1.4.7
 
   proper-lockfile@4.1.2:

@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-27
+
 ### Added
 
 - The Delegates widget keeps a `verifying` row after auto-exit. The parent
@@ -2214,7 +2216,8 @@ author's dotfiles; the changes below are against that copy.
 
 - The published file list includes `child.ts`, which `index.ts` imports.
 
-[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.40.2...HEAD
+[Unreleased]: https://github.com/gvanderclay/pi-squire/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/gvanderclay/pi-squire/compare/v0.40.2...v0.41.0
 [0.40.2]: https://github.com/gvanderclay/pi-squire/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/gvanderclay/pi-squire/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/gvanderclay/pi-squire/compare/v0.39.0...v0.40.0

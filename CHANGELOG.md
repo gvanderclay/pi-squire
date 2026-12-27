@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Delegates widget shows each agent’s role between its name and status,
+  for example `auth-fix · implementer · running`. On narrow rows the role
+  takes priority over the model and last-active time. Updated the row
+  expectations in `widget-data.test.ts`, `widget-render-navigation.test.ts`
+  and `agent-files.test.ts`.
+
 ## [0.41.0] - 2026-12-27
 
 ### Added

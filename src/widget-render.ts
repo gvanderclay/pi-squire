@@ -47,6 +47,21 @@ function appearance(row: DelegateRow): {
 	return { icon: "!", color: "warning" };
 }
 
+function roleLabel(agent: string | undefined, room: number, theme: WidgetTheme): string {
+	const role = widgetText(agent ?? "");
+	if (!role || visibleWidth(` · ${role}`) > room) return "";
+	switch (role) {
+		case "explorer":
+			return ` · ${theme.fg("syntaxKeyword", role)}`;
+		case "implementer":
+			return ` · ${theme.fg("success", role)}`;
+		case "reviewer":
+			return ` · ${theme.fg("syntaxType", role)}`;
+		default:
+			return ` · ${theme.fg("muted", role)}`;
+	}
+}
+
 function metadata(row: DelegateRow, width: number, coreWidth: number, now: number): string {
 	const model: string = widgetText(row.model.split("/").slice(1).join("/") || row.model);
 	const seen: string = row.check || row.lastActive === undefined ? "" : `active ${age(row.lastActive, now)}`;
@@ -62,11 +77,14 @@ function entry(row: DelegateRow, width: number, connector: string, theme: Widget
 	const name: string = widgetName(row);
 	if (width < 16) return truncateToWidth(`${theme.fg(color, icon)} ${theme.bold(name)}`, width);
 	const prefix: string = `${theme.fg("dim", connector)} ${theme.fg(color, icon)} `;
-	const suffix: string = ` · ${theme.fg(color, state)}`;
-	const title: string = widgetText(row.title ?? "");
-	const preferred: number = visibleWidth(prefix + name + suffix) + (title ? Math.min(24, visibleWidth(title)) + 2 : 0);
-	const extra: string = metadata(row, width, preferred, now);
+	const status: string = ` · ${theme.fg(color, state)}`;
 	const count = !row.expanded && row.descendantCount ? theme.fg("dim", ` +${row.descendantCount}`) : "";
+	const core: number = visibleWidth(prefix + name + status + count);
+	const role: string = roleLabel(row.agent, width - core, theme);
+	const suffix: string = role + status;
+	const title: string = widgetText(row.title ?? "");
+	const preferred: number = core + visibleWidth(role) + (title ? Math.min(24, visibleWidth(title)) + 2 : 0);
+	const extra: string = metadata(row, width, preferred, now);
 	const room: number = Math.max(1, width - visibleWidth(prefix + suffix + extra + count));
 	const identity: string = truncateToWidth(name, room);
 	const titleRoom: number = room - visibleWidth(identity) - 2;

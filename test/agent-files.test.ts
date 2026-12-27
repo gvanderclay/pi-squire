@@ -873,7 +873,7 @@ test("display_name names the window and the compact widget row; the agent's name
 	assert.equal(s.entries[0].data.displayName, "Code_Reviewer-2");
 	for (let n = 0; n < 8; n++) await new Promise<void>((resolve) => setImmediate(resolve));
 	const widget = s.widgets.get("squire-delegates")?.render(120).join("\n") ?? "";
-	assert.match(widget, /Code_Reviewer-2-pr-12.*running/);
+	assert.match(widget, /Code_Reviewer-2-pr-12 · reviewer · running/);
 });
 
 test("a display_name with anything but ASCII letters, digits, - and _ makes the file invalid, so the agent is disabled", async () => {

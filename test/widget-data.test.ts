@@ -188,19 +188,20 @@ test("widget names remove only their own nonempty agent prefix", () => {
 		assert.equal(widgetName({ identity: identity!, agent }), expected);
 });
 
-test("responsive style B keeps identity/state, hides model before active-age and clamps wide/malicious names at every width", () => {
+test("widget keeps name and state, then role, age and model as space allows, and clamps wide/malicious names", () => {
 	const source = results([record("identity")]);
 	const rows = new DirectDelegateView().read(source, UNASKED, undefined);
 	rows[0].title = "Native title";
 	rows[0].lastActive = 1000;
 	const full = renderDelegateWidget(rows, 3, 120, theme, 1000).join("\n");
-	assert.match(full, /└─ ◌ identity {2}Native title.*running.*active just now.*model-name/);
-	const medium = renderDelegateWidget(rows, 3, 65, theme, 1000).join("\n");
-	assert.match(medium, /active just now/);
+	assert.match(full, /└─ ◌ identity {2}Native title · worker · running · active just now · model-name/);
+	const medium = renderDelegateWidget(rows, 3, 70, theme, 1000).join("\n");
+	assert.match(medium, /worker · running · active just now/);
 	assert.ok(!medium.includes("model-name"));
 	const narrow = renderDelegateWidget(rows, 3, 42, theme, 1000).join("\n");
-	assert.match(narrow, /running/);
+	assert.match(narrow, /identity.* · worker · running/);
 	assert.ok(!narrow.includes("active just now"));
+	assert.match(renderDelegateWidget(rows, 3, 25, theme, 1000)[1], /identity · running$/);
 	rows[0].identity = "測試界👩‍💻-".repeat(100);
 	rows[0].title = "Bad\nline\u001b[31mred\u001b]0;terminal-title\u0007suffix";
 	for (let width = 0; width <= 150; width++) {

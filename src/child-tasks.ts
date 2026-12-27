@@ -13,6 +13,7 @@ import {
 	type ToolResultEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { readState, writeState } from "./local-state.ts";
+import { CHECK_VIEW, type CheckProgress } from "./result-check.ts";
 import { isStarted, isV2Start, type Recorded } from "./result-types.ts";
 import type { Inbound, MessageDetails } from "./results.ts";
 import { locatedRecord } from "./tmux.ts";
@@ -188,10 +189,32 @@ function validateCheckReplies(replies: Inbound[] | undefined): void {
 		throw new Error("invalid pending delegate check replies");
 }
 
-export function readChildRecords(session: string): Recorded[] {
+export function presentChecks(
+	records: Recorded[],
+	outcomes: readonly ChildOutcome[],
+	replies: Iterable<Inbound>,
+	progress?: (id: string) => CheckProgress | undefined,
+): Recorded[] {
+	const requests = new Map<string, string>();
+	for (const { envelope } of replies) for (const request of envelope.in_reply_to) requests.set(request, envelope.from);
+	if (!requests.size && !outcomes.length) return records;
+	const pending = new Set(outcomes.map(({ key }) => key));
+	return records.map((record): Recorded => {
+		if (!isStarted(record) || record.closed || !record.check) return record;
+		if (!record.result && requests.get(record.requestId) === (record.sessionId ?? record.id))
+			return { ...record, [CHECK_VIEW]: { state: "verifying", progress: progress?.(record.id) } };
+		if (record.result?.check && pending.has(record.result.replyId))
+			return { ...record, [CHECK_VIEW]: { state: "unprocessed" } };
+		return record;
+	});
+}
+
+export function readChildRecords(session: string, presentation = false): Recorded[] {
 	const path = join(getAgentDir(), "squire", "child-tasks", `${encodeURIComponent(session)}.json`);
 	const state = childState(readState<unknown>(path));
-	return (state?.records ?? []).map((record) => (isStarted(record) ? locatedRecord(record) : record));
+	const records = (state?.records ?? []).map((record) => (isStarted(record) ? locatedRecord(record) : record));
+	if (!presentation || !state) return records;
+	return presentChecks(records, state.outcomes, state.checkReplies ?? []);
 }
 export class ChildTasks {
 	path: string | undefined;

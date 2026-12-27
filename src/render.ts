@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Box, type Component, Container, Markdown, Spacer, Text, TruncatedText } from "@earendil-works/pi-tui";
 import { inSession, windowDetail } from "./location.ts";
-import { checkLine, checkLines } from "./result-check.ts";
+import { checkLabel, checkLine, checkLines } from "./result-check.ts";
 import type { Delegation, MessageDetails, ResourceFacts, WorkspaceAttempt } from "./results.ts";
 import { servedSummary } from "./routing-provenance.ts";
 import { usageText } from "./session-usage.ts";
@@ -144,6 +144,10 @@ type Color = "success" | "error" | "warning" | "muted" | "dim";
 /** The icon, its color and the status word for each way a delegation ends. */
 const ENDINGS: Record<string, { icon: string; color: Color; word: string; wordColor: Color }> = {
 	done: { icon: "✓", color: "success", word: "done", wordColor: "dim" },
+	verified: { icon: "✓", color: "success", word: "verified", wordColor: "success" },
+	"check failed": { icon: "✗", color: "error", word: "check failed", wordColor: "error" },
+	"check error": { icon: "!", color: "warning", word: "check error", wordColor: "warning" },
+	canceled: { icon: "⊘", color: "dim", word: "checks canceled", wordColor: "dim" },
 	failed: { icon: "✗", color: "error", word: "failed", wordColor: "error" },
 	stopped: { icon: "✗", color: "warning", word: "stopped", wordColor: "warning" },
 	gone: { icon: "✗", color: "warning", word: "closed without a result", wordColor: "warning" },
@@ -208,8 +212,9 @@ export function renderMessage(
 	if (details?.kind !== "result" && details?.kind !== "gone") return undefined;
 	const goneStatus =
 		details.kind === "gone" && details.reason === "explicit-close" ? "canceled without a result" : "gone";
-	const status = details.kind === "gone" ? goneStatus : details.status;
-	const background = status === "done" ? "toolSuccessBg" : "toolErrorBg";
+	let status = details.kind === "gone" ? goneStatus : details.status;
+	if (details.kind === "result" && details.check) status = checkLabel(details.check);
+	const background = status === "done" || status === "verified" ? "toolSuccessBg" : "toolErrorBg";
 	const box = new Box(outputPad, 1, (text) => theme.bg(background, text));
 	const header = headerLine(details, status, theme);
 	box.addChild(expanded ? new Text(header, 0, 0) : new TruncatedText(header));

@@ -105,6 +105,20 @@ test("a collapsed done result is a tool row: header, dim preview, expand hint, o
 	assert.deepEqual([...backgrounds], ["toolSuccessBg"]);
 });
 
+test("a done reply shows Squire's check outcome on both compact and expanded cards", () => {
+	for (const expanded of [false, true]) {
+		for (const [status, title, background] of [
+			["pass", "verified", "toolSuccessBg"],
+			["fail", "check failed", "toolErrorBg"],
+			["error", "check error", "toolErrorBg"],
+		] as const) {
+			const lines = render(result({ check: { status, runs: [] } }), expanded);
+			assert.ok(lines?.[1].includes(title));
+			assert.deepEqual([...backgrounds], [background]);
+		}
+	}
+});
+
 test("a long result previews five non-blank lines, stripped of Markdown marks, and counts the rest", () => {
 	const body = "## Files\n\n- `a.ts` is **key**\n2\n3\n4\n5\n6";
 	const lines = render(result({ body }), false) ?? [];

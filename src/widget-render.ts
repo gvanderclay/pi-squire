@@ -1,8 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { activityCounts } from "./results-presentation.ts";
 import type { Breadcrumb, WidgetIdentity } from "./widget-ancestors.ts";
-import type { DelegateRow } from "./widget-data.ts";
+import { canExpand, type DelegateRow } from "./widget-data.ts";
 
 export type WidgetTheme = Pick<Theme, "fg" | "bold">;
 
@@ -34,16 +35,21 @@ function age(timestamp: number, now: number): string {
 	return `${Math.floor(minutes / 60)}h ago`;
 }
 
-function appearance(row: DelegateRow): { icon: string; color: "accent" | "success" | "warning" | "error" } {
+function appearance(row: DelegateRow): {
+	icon: string;
+	color: "accent" | "success" | "warning" | "error" | "thinkingHigh" | "dim";
+} {
 	if (row.running) return { icon: "◌", color: "accent" };
-	if (row.state === "done") return { icon: "✓", color: "success" };
-	if (row.state === "failed") return { icon: "✗", color: "error" };
+	if (row.state === "verifying") return { icon: "◈", color: "thinkingHigh" };
+	if (row.state === "canceled") return { icon: "⊘", color: "dim" };
+	if (row.state === "done" || row.state === "verified") return { icon: "✓", color: "success" };
+	if (row.state === "failed" || row.state === "check failed") return { icon: "✗", color: "error" };
 	return { icon: "!", color: "warning" };
 }
 
 function metadata(row: DelegateRow, width: number, coreWidth: number, now: number): string {
 	const model: string = widgetText(row.model.split("/").slice(1).join("/") || row.model);
-	const seen: string = row.lastActive === undefined ? "" : `active ${age(row.lastActive, now)}`;
+	const seen: string = row.check || row.lastActive === undefined ? "" : `active ${age(row.lastActive, now)}`;
 	const columns: string[] = [seen, model].filter(Boolean);
 	// Remove model, then active-age, before sacrificing identity/state/title.
 	while (columns.length && coreWidth + visibleWidth(` · ${columns.join(" · ")}`) > width) columns.pop();
@@ -76,6 +82,58 @@ export function activityLine(row: DelegateRow, width: number, last: boolean, the
 	if (!row.running) return;
 	const prefix: string = last ? "   └─ " : "│  └─ ";
 	return truncateToWidth(theme.fg("dim", `${prefix}working...`), width);
+}
+
+function elapsed(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+type RowCheck = NonNullable<DelegateRow["check"]>;
+
+function checkCommand(check: RowCheck, index: number, now: number, width: number): string {
+	const run = check.runs?.[index];
+	const ms = run?.ms ?? check.progress?.completedMs[index];
+	let outcome = "";
+	if (run?.exitCode) outcome = `exit ${run.exitCode} · `;
+	else if (run?.signal) outcome = `${run.signal} · `;
+	let time = check.runs ? "skipped" : "pending";
+	if (ms !== undefined) time = elapsed(ms);
+	else if (check.progress?.completedMs.length === index) time = elapsed(now - check.progress.startedAt);
+	const suffix = ` · ${outcome}${time}`;
+	const room = Math.max(1, width - visibleWidth(suffix));
+	return truncateToWidth(widgetText(check.commands[index]), room) + suffix;
+}
+
+function checkLines(
+	row: DelegateRow,
+	check: RowCheck,
+	width: number,
+	last: boolean,
+	theme: WidgetTheme,
+	now: number,
+): string[] {
+	const stem = last ? "   " : "│  ";
+	const count = check.commands.length;
+	const index = check.progress?.completedMs.length ?? (check.runs?.length ?? 0) - 1;
+	if (row.expanded && count > 1 && index >= 0) {
+		return check.commands.map((_, i) => {
+			const prefix = stem + (i === count - 1 ? "└─ " : "├─ ");
+			let mark = theme.fg("dim", "○");
+			if (i < index || check.runs?.[i]?.exitCode === 0) mark = theme.fg("success", "✓");
+			else if (i === index) mark = theme.fg(appearance(row).color, appearance(row).icon);
+			return `${theme.fg("dim", prefix)}${mark} ${theme.fg("dim", checkCommand(check, i, now, width - 8))}`;
+		});
+	}
+	let summary = row.state === "verifying" ? "running checks…" : "check could not start";
+	if (row.state === "verified" && check.runs) {
+		const time = elapsed(check.runs.reduce((total, run) => total + run.ms, 0));
+		summary = `${count}/${count} check${count === 1 ? "" : "s"} passed · ${time}`;
+	} else if (index >= 0) {
+		const step = count > 1 ? `[${index + 1}/${count}] ` : "";
+		summary = step + checkCommand(check, index, now, width - 6 - step.length);
+	}
+	return [theme.fg("dim", `${stem}└─ ${summary}`)];
 }
 
 export type WidgetRenderOptions = {
@@ -127,6 +185,15 @@ function more(count: number): string {
 	return `${count} more delegate${count === 1 ? "" : "s"}`;
 }
 
+function heading(rows: readonly DelegateRow[], theme: WidgetTheme): string {
+	const summary = activityCounts(
+		rows.filter((r) => r.running).length,
+		rows.filter((r) => r.state === "verifying").length,
+		rows.filter((r) => r.check?.retained && (r.state === "check failed" || r.state === "check error")).length,
+	);
+	return GUTTER + theme.fg("accent", theme.bold("Delegates")) + (summary ? theme.fg("dim", ` · ${summary}`) : "");
+}
+
 function childLines(
 	rows: readonly DelegateRow[],
 	cap: number,
@@ -135,7 +202,7 @@ function childLines(
 	now: number,
 	options: WidgetRenderOptions,
 ): string[] {
-	const lines: string[] = options.breadcrumb ? [] : [GUTTER + theme.fg("accent", theme.bold("Delegates"))];
+	const lines: string[] = options.breadcrumb ? [] : [heading(rows, theme)];
 	const start: number = Math.max(0, Math.min(options.offset ?? 0, rows.length - cap));
 	const visible: readonly DelegateRow[] = rows.slice(start, start + cap);
 	const hidden: number = rows.length - start - visible.length;
@@ -144,8 +211,11 @@ function childLines(
 		const last: boolean = index === visible.length - 1 && hidden === 0;
 		const rowIndent = "  ".repeat(row.depth ?? 0);
 		lines.push(rowIndent + selectableEntry(row, width - rowIndent.length, last, theme, now, options));
-		const secondary: string | undefined = activityLine(row, width - GUTTER.length - rowIndent.length, last, theme);
-		if (secondary) lines.push(GUTTER + rowIndent + secondary);
+		const room = width - GUTTER.length - rowIndent.length;
+		const secondary = row.check
+			? checkLines(row, row.check, room, last, theme, now)
+			: [activityLine(row, room, last, theme)];
+		for (const line of secondary) if (line) lines.push(GUTTER + rowIndent + line);
 	}
 	if (hidden) lines.push(GUTTER + theme.fg("dim", `└─ +${more(hidden)}`));
 	return lines;
@@ -156,9 +226,11 @@ function focusedHint(rows: readonly DelegateRow[], options: WidgetRenderOptions)
 		return "↑↓ select · enter parent · esc prompt";
 	const selected = rows.find((row) => row.key === options.selectedKey);
 	let treeHint = "";
-	if (selected?.descendantCount) treeHint = selected.expanded ? " · ← collapse" : " · → expand";
+	if (selected && canExpand(selected)) treeHint = selected.expanded ? " · ← collapse" : " · → expand";
 	if (!selected?.expanded && selected?.depth) treeHint += " · ← parent";
-	return `↑↓ select · enter open · x close${treeHint} · esc prompt`;
+	const open = selected?.check && selected.window !== "running" ? "" : " · enter open";
+	const close = selected?.state === "verifying" ? "x cancel checks & close" : "x close";
+	return `↑↓ select${open} · ${close}${treeHint} · esc prompt`;
 }
 
 /** Pure layout: the cap counts child entries, not physical lines or hidden children. */

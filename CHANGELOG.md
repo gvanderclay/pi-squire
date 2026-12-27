@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Delegates widget keeps a `verifying` row after auto-exit. The parent
+  shows the current check, step count and elapsed time. Press Right to expand
+  individual checks. Successful checks appear briefly, and failed checks stay
+  visible until the parent processes the result. The heading and fallback
+  footer count verifying separately from running. Result cards and
+  `delegation_status` distinguish check outcomes from the delegate's reply.
+  Updated the heading expectations in `widget.test.ts`,
+  `widget-activity-navigation.test.ts` and `widget-render-navigation.test.ts`
+  to count delegates outside the viewport.
+
 ## [0.40.2] - 2026-12-22
 
 ### Fixed

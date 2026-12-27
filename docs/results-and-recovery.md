@@ -21,7 +21,7 @@ cache when tools are added ([which](delegation.md#tools)); otherwise it is
 declared.
 
 `delegation_status` reports one state per delegation. Without an `id` it lists
-every running delegation and unfinished workspace attempt, plus the 5 most
+every running or verifying delegation and unfinished workspace attempt, plus the 5 most
 recently settled records, so the default list is partial. Every call's
 structured result carries `selection`, saying what it selected: `scope`
 (`recent`, `all` or `id`), `total` (every record in the session, unfinished
@@ -34,9 +34,9 @@ every record, and an `id` selects one, including one the default leaves out.
 List responses use a compact block of five base lines at most for settled
 delegations: id/agent/model/thinking, state, checkout summary (with a
 changed-path count when non-zero), session path, and envelope path when
-present. Resume/fork relationships add their existing `resumed from`,
+present. Checked results add a separate check outcome line. Resume/fork relationships add their existing `resumed from`,
 `forked from` and `resumed as` lines when present, so the newest id in a resume
-chain remains visible. Running delegations and workspace attempts keep their
+chain remains visible. Running or verifying delegations and workspace attempts keep their
 full blocks; `id` gives a delegation's full block. Structured details keep the
 full snapshot and the `selection` object. Settlement order uses the recorded
 settlement time; older sessions without one rank below timed records,
@@ -75,11 +75,13 @@ Pass id for a delegation's full block.
   When the delegate's session file exists, the line ends with when it was last
   written (`just now`, `12 min ago`, `2 h 5 min ago`). That is a hint, not
   proof: a long gap may mean the delegate is stuck, or just thinking.
+- **Verifying** means Squire has claimed the reply and has not yet finished
+  [checking it](#squire-run-checks). The window need not be open.
 - **Done** comes from the recorded result, and shows the envelope's status
-  (`done`, `failed` or `stopped`).
-- A delegate that closed itself by auto-exit reads **done**: its result
-  arrived before its window went. For a moment before the result is claimed
-  it can read closed, since the window is already gone.
+  (`done`, `failed` or `stopped`). The structured status row reports a separate
+  `check` (`pass`, `fail` or `error`) when Squire checked the reply.
+- After auto-exit, a delegation can briefly read closed before the parent
+  claims its reply, then **verifying** or **done**.
 - **Auto-exit** reads off for delegations recorded before auto-exit existed.
 - **Cwd** is the directory the delegate's window opened in. A delegation
   recorded before it was kept reads `unknown (not recorded)`, never the

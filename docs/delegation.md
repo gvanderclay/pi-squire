@@ -111,9 +111,11 @@ temporary folder, not as text on the command line.
 ## Delegate overview
 
 In interactive Pi, Squire shows a compact **Delegates** tree above the editor.
-It lists this session's running direct delegates first, then finished delegates
-whose windows are still open, newest launch first within each group. A resumed
-delegate keeps one row keyed by its stable Pi session id, not by its new
+The root heading counts running and verifying delegates and unprocessed
+check failures, including rows outside the viewport. Running delegates and
+those with ongoing or newly finished checks appear first, followed by other
+finished delegates whose windows are still open, newest launch first within
+each group. A resumed delegate keeps one row keyed by its stable Pi session id, not by its new
 delegation id or mutable title. Failed and stopped results keep their actual
 outcome labels; an open window or quiet session is not evidence of success.
 
@@ -123,9 +125,22 @@ identity. The recorded launch model (or result model when available) and
 transcript-file age appear when space permits: model is
 dropped first, then file age, before identity/state are compressed. At very
 narrow widths the state glyph remains beside the truncated identity.
-`file … ago` is only a last-active hint from transcript mtime, not live tool
-activity. Each running row has a second line showing `working...`, regardless
-of live telemetry; finished rows have no second line.
+`active … ago` is only a hint from transcript mtime. During verification,
+command timing replaces this hint. Each running row shows `working...`, regardless
+of live telemetry. Unchecked results have no second line.
+
+When Squire [checks a reply](results-and-recovery.md#squire-run-checks), the
+same row switches to **◈ verifying** even if the delegate's window closes.
+The direct parent shows the current command and its elapsed time, for example
+`[2/3] pnpm test · 34s`. Select the row and press **Right** to see each
+command, including completed and pending steps. **Left** collapses it.
+Ancestors see the verifying state, without live command timings.
+
+After auto-exit, **✓ verified** stays for about three seconds. **✗ check failed**
+and **! check error** stay until the parent processes the result. An open
+window keeps its row and outcome as usual. With the list disabled, the footer
+counts running and verifying delegates separately.
+
 A collapsed delegate with open descendants shows **+N** at the end of its row.
 This counts open stable sessions, not historical attempts or results.
 
@@ -163,8 +178,9 @@ file metadata and live activity; overflow counts still include every eligible ch
 history without a live reattached session does not keep the observer listing
 windows. A positively reopened gone coordinator may appear at its current window
 with its missing-outcome history intact; reopening does not make its task running. A failed tmux listing is unknown,
-not proof that a window disappeared: running tasks remain eligible, but
-finished rows require a positively open matching window.
+not proof that a window disappeared. Running tasks remain eligible. Outside
+the verification and result display periods above, finished rows require a
+positively open matching window.
 
 Titles come from the latest complete native `session_info` in the delegate's
 known session file, including external /resume-picker renames and explicit
@@ -217,13 +233,14 @@ At an **empty built-in prompt**, press **Down** to select the direct parent in a
 delegate session, or the first child at root. Up/Down traverse ancestors and
 open delegates in display order. Only delegate rows scroll within the configured
 cap. Selection follows stable session identity through renames, reordering and
-resumes. Enter switches directly to the selected delegate's verified tmux window.
-Press **x** to close its recorded subtree. Every close asks for confirmation,
-including finished delegates. Ancestors cannot be closed.
+resumes. Enter switches directly to the selected delegate's verified tmux window
+when available. Press **x** to close its recorded subtree. Every close asks for
+confirmation, including finished delegates. Closing during verification cancels
+outstanding checks and still delivers the delegate's answer. Ancestors cannot be closed.
 
 Right expands a delegate with children. Right again selects its first child.
 Left collapses an expanded delegate; on a collapsed child with children, Left
-selects its parent. Ancestors and childless rows ignore Left and Right.
+selects its parent. The same expansion also shows individual verification steps.
 Collapsed delegates show **+N** open descendants at the end of their row.
 Esc, typing, or Up past the first row returns focus to the prompt and collapses
 every branch. Typing passes the key through to the prompt.

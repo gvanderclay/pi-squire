@@ -29,9 +29,33 @@ test("focused viewport exposes hidden above/below counts and only focused hints"
 	assert.match(focused, /▸ ├─ ◌ worker-4/);
 	assert.doesNotMatch(focused, /worker-0|worker-1|worker-5/);
 	assert.match(focused, /enter open/);
-	assert.match(focused, /^ {2}Delegates\n {2}├─ ↑ 2 more delegates\n/);
+	assert.match(focused, /^ {2}Delegates · 8 running\n {2}├─ ↑ 2 more delegates\n/);
 	assert.match(focused, /\n {2}└─ \+3 more delegates\n/);
 });
+test("verification preserves step and elapsed time when clipping commands and strips terminal controls", () => {
+	const row: DelegateRow = {
+		...rows[0],
+		state: "verifying",
+		running: false,
+		window: "gone",
+		check: {
+			commands: ["true", `\x1b[31mpnpm\n test ${"表".repeat(100)}\x1b[0m`],
+			progress: { startedAt: 1000, completedMs: [200] },
+			retained: true,
+		},
+	};
+	const lines = renderDelegateWidget([row], 1, 41, theme, 73000);
+	assert.match(lines[2], /\[2\/2\] pnpm test .* · 1m 12s$/);
+	for (const expanded of [true, false]) {
+		for (let width = 1; width <= 80; width++) {
+			for (const line of renderDelegateWidget([{ ...row, expanded }], 1, width, theme, 73000)) {
+				assert.ok(visibleWidth(line) <= width);
+				assert.ok(!line.includes("\x1b[31m") && !line.includes("\n"));
+			}
+		}
+	}
+});
+
 test("selection gutter and overflow remain width-safe on tiny/wide terminals", () => {
 	for (let width = 1; width <= 120; width++) {
 		const lines = renderDelegateWidget(rows, 1, width, theme, 0, { offset: 7, focused: true, selectedKey: "7" });

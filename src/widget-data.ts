@@ -1,6 +1,7 @@
 // Read-only direct-child adapter. Results remains the task/result authority.
 // Rows are keyed by native session id, never by a mutable title or launch id.
 import { windowFacts } from "./locators.ts";
+import { CHECK_VIEW, type CheckProgress, type CheckRun, checkLabel } from "./result-check.ts";
 import { isStarted, locateSession, type Results, recordedName, type StartedRecorded, sessionIdOf } from "./results.ts";
 import { sessionIsOwned } from "./session-owner.ts";
 import type { Activity } from "./widget-activity.ts";
@@ -26,7 +27,35 @@ export type DelegateRow = {
 	/** Transcript mtime is a last-active hint, not proof of tool activity. */
 	lastActive: number | undefined;
 	activity?: Activity;
+	check?: {
+		commands: readonly string[];
+		progress?: CheckProgress;
+		runs?: CheckRun[];
+		retained: boolean;
+	};
 };
+
+function checkRow(record: StartedRecorded, now: number): DelegateRow["check"] {
+	const view = record[CHECK_VIEW];
+	const result = record.result?.check;
+	if (!record.check || (!view && !result)) return;
+	return {
+		commands: record.check.commands,
+		progress: view?.state === "verifying" ? view.progress : undefined,
+		runs: result?.runs,
+		retained: result?.status === "pass" ? now - (record.settledAt ?? 0) < 3000 : !!view,
+	};
+}
+
+function activeRow({ row }: Entry): boolean {
+	return row.running || !!row.check?.retained;
+}
+
+export function canExpand(row: DelegateRow): boolean {
+	return (
+		!!row.descendantCount || (!!row.check && row.check.commands.length > 1 && !!(row.check.progress || row.check.runs))
+	);
+}
 
 /** All eligible rows remain available; only this viewport incurs metadata I/O. */
 export type MetadataViewport = { offset: number; limit: number };
@@ -100,6 +129,7 @@ export class DirectDelegateView {
 	): DelegateRow[] {
 		const running: Set<string> = new Set(results.running().map((record) => record.id));
 		const entries: Entry[] = [];
+		const now = Date.now();
 		for (const saved of candidates(results)) {
 			const current = currentWindows.get(saved.id);
 			const record: StartedRecorded = current ? { ...saved, ...current } : saved;
@@ -108,13 +138,11 @@ export class DirectDelegateView {
 			// A verified exact live pane wins over list-windows pane_dead for another active pane.
 			const window: WindowState = current ? "running" : windows.state(record);
 			const working: boolean = running.has(record.id);
-			if (!rowVisible(record, working, window, !!current, retained)) continue;
-			entries.push({ record, row: this.row(record, working, window) });
+			const check = checkRow(record, now);
+			if (!check?.retained && !rowVisible(record, working, window, !!current, retained)) continue;
+			entries.push({ record, row: this.row(record, working, window, check) });
 		}
-		const ordered: Entry[] = [
-			...entries.filter(({ row }) => row.running),
-			...entries.filter(({ row }) => !row.running),
-		];
+		const ordered: Entry[] = [...entries.filter(activeRow), ...entries.filter((entry) => !activeRow(entry))];
 		return ordered.map(({ record, row }, index) => {
 			if (visibleKeys ? visibleKeys.has(row.key) : index >= viewport.offset && index < viewport.offset + viewport.limit)
 				this.enrich(record, row, sessionDir);
@@ -122,8 +150,17 @@ export class DirectDelegateView {
 		});
 	}
 
-	private row(record: StartedRecorded, running: boolean, window: DelegateRow["window"]): DelegateRow {
+	private row(
+		record: StartedRecorded,
+		working: boolean,
+		window: DelegateRow["window"],
+		check: DelegateRow["check"],
+	): DelegateRow {
 		const sessionId: string = sessionIdOf(record);
+		const running = working && !check;
+		let state = running ? "running" : record.result?.status;
+		if (record[CHECK_VIEW]?.state === "verifying") state = "verifying";
+		if (record.result?.check) state = checkLabel(record.result.check);
 		return {
 			key: sessionId,
 			sessionId,
@@ -133,7 +170,8 @@ export class DirectDelegateView {
 			agent: record.agent,
 			title: undefined,
 			lastActive: undefined,
-			state: running ? "running" : (record.result?.status ?? (record.gone ? "missing" : "unknown")),
+			state: state ?? (record.gone ? "missing" : "unknown"),
+			check,
 			running,
 			window,
 			model: record.result?.finishedModel ?? record.model,

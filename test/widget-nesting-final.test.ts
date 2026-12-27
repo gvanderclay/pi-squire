@@ -72,6 +72,36 @@ async function tree(options: Parameters<typeof mailSession>[0] = {}) {
 	const w = await launch(coordinator, "worker", "nested");
 	return { owner, coordinator, c, w, tmux };
 }
+test("an ancestor sees a verifying grandchild after auto-exit without claiming its result", async () => {
+	const tmux = new FakeTmux();
+	const owner = instance({ tmux });
+	const branch = await launch(owner, "coordinator", "branch");
+	const parent = instance({ parent: branch.id, tmux, nestedTools: ["delegate_check"] }, branch.id);
+	await parent.start();
+	scan(parent);
+	await parent.toolCall("delegate", { agent: "worker", label: "nested", task: "work", check: ["sleep 60"] });
+	const nested = parent.entries.findLast(({ data }) => data.requestId)!.data as Delegation;
+	const worker = instance({ parent: nested.id, tmux }, nested.id);
+	await worker.start();
+	scan(worker);
+	worker.events.emit("message:reply", {
+		to: parent.parent,
+		inReplyTo: [nested.requestId],
+		status: "done",
+		body: "ready",
+	});
+	scan(parent);
+	tmux.windows.delete(windowFields(nested).windowId);
+	await until(() => frame(parent).includes("sleep 60"));
+	await until(() => frame(owner).includes("+1"));
+	owner.terminalKey("down");
+	owner.terminalKey("right");
+	await until(() => /◈ nested.*verifying/.test(frame(owner)));
+	const status = await owner.toolCall("delegation_status", { id: nested.id });
+	assert.match(status.content[0].text, /state: verifying/);
+	assert.doesNotMatch(frame(owner), /sleep 60/);
+});
+
 test("widget closes the subtree and resume command inherits original placement across root cwd changes", async () => {
 	const a = directory("original-root");
 	const b = directory("coordinator-cwd");

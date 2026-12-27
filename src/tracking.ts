@@ -11,6 +11,7 @@ import { readIdentity } from "./identity.ts";
 import { type Mark, readMarks } from "./limits.ts";
 import { windowPresentation } from "./locators.ts";
 import { createPoll } from "./poll.ts";
+import { CHECK_VIEW } from "./result-check.ts";
 import {
 	deriveState,
 	isStarted,
@@ -66,7 +67,7 @@ export function toolResult(
 const CLOSED_WORLD = { openWorldHint: false } as const;
 
 // Exact string enums keep status evidence explicit without bloating the shared tool declarations.
-const STARTED_STATES = ["closed", "done", "gone", "running", "window-closed", "unknown"] as const;
+const STARTED_STATES = ["closed", "done", "gone", "running", "verifying", "window-closed", "unknown"] as const;
 
 /** One started delegation in `delegation_status`'s structured result; `viewDetails` builds it. */
 const StartedSchema = Type.Object({
@@ -99,6 +100,7 @@ const StartedSchema = Type.Object({
 	closed: Type.Boolean(),
 	closedWithoutResult: Type.Boolean(),
 	status: Type.Optional(Type.String()),
+	check: Type.Optional(Type.Enum(["pass", "fail", "error"])),
 	usage: Type.Optional(SessionUsageSchema),
 	envelopePath: Type.Optional(Type.String()),
 	sessionPath: Type.Optional(Type.String()),
@@ -110,7 +112,7 @@ const DelegationSchema = Type.Union([StartedSchema, AttemptSchema]);
 /** What a status call selected, so a script can tell a partial list from a complete one. */
 const SelectionSchema = Type.Object({
 	scope: Type.Enum(["recent", "all", "id"]),
-	total: Type.Number({ description: "Every record in the session, unfinished attempts included; 1 for an id." }),
+	total: Type.Number({ description: "All records including attempts; 1 for id." }),
 	shown: Type.Number(),
 	omitted: Type.Number(),
 	notice: Type.Optional(Type.String({ description: "Set when omitted > 0; says how to get the rest." })),
@@ -154,7 +156,8 @@ function view(
 	host: DelegateHost,
 ): View {
 	const window = windows.look(record);
-	const state = deriveState(record, window.state);
+	const state =
+		record[CHECK_VIEW]?.state === "verifying" && !record.closed ? "verifying" : deriveState(record, window.state);
 	const sessionPath = locateSession(record, ctx.sessionManager.getSessionDir());
 	let lastActive: Date | undefined;
 	if (state === "running" && sessionPath !== undefined) {
@@ -227,6 +230,7 @@ function viewDetails({
 		closed: record.closed === true,
 		closedWithoutResult: record.gone === true && record.result === undefined && record.closed !== true,
 		status: record.result?.status,
+		...(record.result?.check ? { check: record.result.check.status } : {}),
 		...(usage === undefined ? {} : { usage }),
 		envelopePath: record.result?.envelopePath,
 		sessionPath,
@@ -309,7 +313,7 @@ function selectRecords(results: Results, id: string | undefined): Recorded[] {
 function recentRecords(records: Recorded[], windows: WindowStates): Recorded[] {
 	const unfinished = (record: StartedRecorded): boolean => {
 		const state = deriveState(record, windows.state(record));
-		if (state === "running") return true;
+		if (state === "running" || (!record.closed && record[CHECK_VIEW]?.state === "verifying")) return true;
 		const settled = record.result !== undefined || record.gone === true || record.closed === true;
 		return state === "unknown" && !settled && record.accountingOnly !== true;
 	};
@@ -344,7 +348,8 @@ function statusHeading(selection: Selection, views: StatusItem[]): string {
 	const count = (n: number): string => `${n} delegation${n === 1 ? "" : "s"}`;
 	if (selection.omitted === 0) return `${count(selection.total)}:`;
 	const running = views.filter((item) => "record" in item && item.state === "running").length;
-	return `${count(selection.total)} (${running} running). ${omissionNotice(selection.omitted)}`;
+	const verifying = views.filter((item) => "record" in item && item.state === "verifying").length;
+	return `${count(selection.total)} (${running} running${verifying ? ` · ${verifying} verifying` : ""}). ${omissionNotice(selection.omitted)}`;
 }
 
 /** The `delegation_status` tool, deferred so a parent that can reach it does not pay for its declaration. */
@@ -358,7 +363,7 @@ function statusTool(
 		label: "Delegation status",
 		exposure: "deferred",
 		description:
-			"Report delegations: default running, unfinished attempts + 5 most recently settled (partial); all:true for an exhaustive inventory or cleanup; id gives one full block. Results arrive on their own; check only for stuck work or files. A gone or window-closed record can still turn done on a late reply.",
+			"Check stuck work or files; results arrive automatically. Default: running, verifying, unfinished attempts + 5 latest settled. Use all:true for inventory or cleanup, id for details. Late replies can turn gone or window-closed into done.",
 		parameters: Type.Object({ id: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()) }),
 		outputSchema: StatusSchema,
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, ...CLOSED_WORLD },
@@ -386,7 +391,9 @@ function statusTool(
 			const text = views
 				.map((item) => {
 					if (!("record" in item)) return attemptText(item);
-					return params.id === undefined && item.state !== "running" ? compactText(item) : viewText(item);
+					return params.id === undefined && item.state !== "running" && item.state !== "verifying"
+						? compactText(item)
+						: viewText(item);
 				})
 				.join("\n\n");
 			const parts =

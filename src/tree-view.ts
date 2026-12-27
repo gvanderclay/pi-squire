@@ -177,7 +177,7 @@ function withCloses(records: Map<string, Recorded>, entries: TreeEntry[]): Recor
 }
 function parentRecords(parent: string, ctx: ExtensionContext, notify: boolean): Recorded[] {
 	try {
-		const records = readChildRecords(parent);
+		const records = readChildRecords(parent, true);
 		for (const record of records) if (isStarted(record)) validateRecordTimes(record);
 		return records;
 	} catch (error) {

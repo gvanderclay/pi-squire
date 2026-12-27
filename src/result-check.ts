@@ -19,6 +19,12 @@ export type CheckRun = {
 	signal: NodeJS.Signals | null;
 	ms: number;
 };
+export type CheckProgress = { startedAt: number; completedMs: number[] };
+
+/** Presentation only: a staged reply belongs to its direct parent, which alone has live timings. */
+export type CheckView = { state: "verifying"; progress?: CheckProgress } | { state: "unprocessed" };
+export const CHECK_VIEW = Symbol("check view");
+
 export type CheckResult = {
 	status: "pass" | "fail" | "error";
 	runs: CheckRun[];
@@ -163,11 +169,16 @@ function runCommand(
 	});
 }
 
-export async function runChecks(check: ApprovedCheck, signal: AbortSignal): Promise<CheckResult> {
+export async function runChecks(
+	check: ApprovedCheck,
+	signal: AbortSignal,
+	onProgress: (progress: CheckProgress) => void,
+): Promise<CheckResult> {
 	const runs: CheckRun[] = [];
 	const prefix = projectPathPrefix(check.cwd);
 	for (const command of check.commands) {
 		if (signal.aborted) return { status: "error", runs, error: CANCELED };
+		onProgress({ startedAt: Date.now(), completedMs: runs.map((run) => run.ms) });
 		const { run, error, output } = await runCommand(command, check.cwd, signal);
 		runs.push(run);
 		if (error || run.exitCode !== 0) {
@@ -176,6 +187,12 @@ export async function runChecks(check: ApprovedCheck, signal: AbortSignal): Prom
 		}
 	}
 	return { status: "pass", runs };
+}
+
+export function checkLabel(check: CheckResult): "verified" | "check failed" | "check error" | "canceled" {
+	if (check.status === "pass") return "verified";
+	if (check.status === "fail") return "check failed";
+	return check.error === CANCELED ? "canceled" : "check error";
 }
 
 export function checkLine(check: CheckResult): string {

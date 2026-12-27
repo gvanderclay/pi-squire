@@ -5,6 +5,7 @@ import { locationTerms, recordedLocation } from "./location.ts";
 import { autoExitText } from "./locators.ts";
 import { type PaseoLocator, paseoLocator } from "./paseo-locator.ts";
 import { attemptLines, cwdLine, modelLabel, snapshotLines, workspaceLine } from "./render.ts";
+import { checkLine } from "./result-check.ts";
 import {
 	type AttemptState,
 	type DelegationState,
@@ -49,6 +50,8 @@ function attemptAdvice(phase: AttemptState["phase"], paseo: PaseoLocator | undef
 export function stateLine(state: DelegationState, record: StartedRecorded): string {
 	const { noun, host } = locationTerms(record);
 	switch (state) {
+		case "verifying":
+			return "verifying — the delegate replied; Squire is checking its work before delivering the result";
 		case "running":
 			return `running — the ${noun} is open and no result has arrived`;
 		case "gone":
@@ -116,6 +119,10 @@ function checkoutLines(snapshot: WorkspaceSnapshot): string[] {
 	];
 }
 
+function checkStatus(record: StartedRecorded): string[] {
+	return record.result?.check ? [`  ${checkLine(record.result.check)}`] : [];
+}
+
 /** The text block for one delegation. */
 export function viewText({
 	record,
@@ -145,6 +152,7 @@ export function viewText({
 		...(record.forkedFrom === undefined ? [] : [`  forked from ${record.forkedFrom}`]),
 		...(resumedAs === undefined ? [] : [`  resumed as ${resumedAs}`]),
 		`  state: ${stateLine(state, record)}${seen}`,
+		...checkStatus(record),
 		...(usage === undefined
 			? []
 			: [`  usage: ${usageText(usage, (record.resumedFrom ?? record.forkedFrom) !== undefined)}`]),
@@ -174,6 +182,7 @@ export function compactText({ record, state, snapshot, sessionPath, resumedAs }:
 		...(record.forkedFrom === undefined ? [] : [`  forked from ${record.forkedFrom}`]),
 		...(resumedAs === undefined ? [] : [`  resumed as ${resumedAs}`]),
 		`  state: ${state === "done" ? `done — result status: ${record.result?.status}` : stateLine(state, record)}`,
+		...checkStatus(record),
 		`  checkout now: ${checkout}${changed ? `; ${changed} changed path${changed === 1 ? "" : "s"}; details in the structured result` : ""}`,
 		`  session: ${sessionPath ?? `${sessionIdOf(record)} (no session file yet)`}`,
 		...(record.result ? [`  envelope: ${record.result.envelopePath}`] : []),

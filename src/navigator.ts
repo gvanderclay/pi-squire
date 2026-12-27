@@ -5,6 +5,7 @@ import type { DelegateHost } from "./host.ts";
 import { locationTerms, noVerifiedOpen } from "./location.ts";
 import { livePaneTarget, windowLocator } from "./locators.ts";
 import { NavigatorView, type OpenDelegate } from "./navigator-view.ts";
+import { CHECK_VIEW } from "./result-check.ts";
 import { isStarted, type Results, recordedName } from "./results.ts";
 import type { Tracking } from "./tracking.ts";
 
@@ -186,7 +187,8 @@ async function close(env: Env, ctx: ExtensionContext, id: string): Promise<void>
 	if (!record || !isStarted(record))
 		return commandOutput(ctx, "delegate: selected delegate is no longer available", "warning");
 	const name = recordedName(record);
-	const running = record.result || record.closed || record.gone ? "" : `${name} is still running. `;
+	let running = record.result || record.closed || record.gone ? "" : `${name} is still running. `;
+	if (record[CHECK_VIEW]?.state === "verifying") running = `Closing ${name} will cancel its checks. `;
 	if (
 		!(await ctx.ui.confirm("Close delegate", `${running}Close ${name} and its delegates? Worktrees and branches stay.`))
 	)

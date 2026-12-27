@@ -1,7 +1,7 @@
 import type { ApprovedCheck } from "./delegate-check.ts";
 import type { OpenProgress } from "./host.ts";
 import type { Identity } from "./identity.ts";
-import type { CheckResult } from "./result-check.ts";
+import type { CHECK_VIEW, CheckResult, CheckView } from "./result-check.ts";
 import type { DelegationState, WindowState } from "./results.ts";
 import type { SessionUsage } from "./session-usage.ts";
 import type { WorkspaceSnapshot } from "./snapshot.ts";
@@ -158,6 +158,7 @@ export function isV2Start(value: unknown): value is StartedRecorded {
 
 /** One started delegation as it stands: what was recorded at its start, plus what came after. */
 export type StartedRecorded = Delegation & {
+	[CHECK_VIEW]?: CheckView;
 	result?: Result;
 	closed?: boolean;
 	gone?: boolean;

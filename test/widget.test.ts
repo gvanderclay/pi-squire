@@ -32,8 +32,8 @@ async function settle(): Promise<void> {
 	for (let n = 0; n < 4; n++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 async function until(check: () => boolean): Promise<void> {
-	const deadline = Date.now() + 5000;
-	while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+	const deadline = performance.now() + 5000;
+	while (!check() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.ok(check(), "widget refresh completed");
 }
 async function tick(): Promise<void> {
@@ -132,7 +132,7 @@ test("real direct launches/results: running first, newest within groups, actual 
 	for (const label of ["first", "second", "third", "fourth"]) await s.delegate(`worker --label ${label} do it`);
 	await settle();
 	let text = frame(s);
-	assert.match(text, / {2}Delegates\n {2}├─ ◌ fourth/);
+	assert.match(text, / {2}Delegates · 4 running\n {2}├─ ◌ fourth/);
 	assert.match(text, /\+1 more delegate/);
 	assert.ok(!s.statuses.some(({ key, text }) => key === "delegate" && text), "list replaces Squire count only");
 	const records = starts(s);
@@ -148,6 +148,85 @@ test("real direct launches/results: running first, newest within groups, actual 
 	await tick();
 	assert.match(frame(s), /! third.*stopped/);
 	assert.ok(!frame(s).includes("✓ fourth"));
+});
+
+test("an exited delegate keeps its selected row through live checks, expansion and a brief success", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+	const s = create({ nestedTools: ["delegate_check"], cwd: root, ui: { confirm: [false] } });
+	await s.delegate("worker --label other inspect");
+	await s.toolCall("delegate", {
+		agent: "worker",
+		label: "tested",
+		task: "inspect",
+		auto_exit: true,
+		check: ["true", "until test -f release; do sleep 0.05; done", "printf ok"],
+	});
+	const record = starts(s)[1];
+	await until(() => frame(s).includes("tested"));
+	s.terminalKey("down");
+	s.tmux.windows.delete(windowFields(record).windowId);
+	reply(s, record);
+	await settle();
+	assert.match(frame(s), /▸ .*◈ tested.*verifying/);
+	await until(() => frame(s).includes("[2/3]"));
+	assert.match(frame(s), /Delegates · 1 running · 1 verifying/);
+	assert.match(frame(s), /\[2\/3\] until test -f release.* · \d+s/);
+	assert.doesNotMatch(frame(s), /enter open/);
+	const status = await s.toolCall("delegation_status", { id: record.id });
+	assert.match(status.content[0].text, /state: verifying/);
+	s.terminalKey("right");
+	assert.match(frame(s), /✓ true.*\n.*◈ until test.*\n.*○ printf ok.*pending/);
+	s.terminalKey("left");
+	s.terminalKey("x");
+	await settle();
+	assert.match(s.confirms[0].message, /cancel.*check/i);
+	t.mock.timers.tick(62_000);
+	await settle();
+	assert.match(frame(s), /\[2\/3\].* · 1m \d+s/);
+	writeFileSync(join(root, "release"), "");
+	await until(() => frame(s).includes("verified"));
+	assert.match(frame(s), /✓ tested.*verified.*\n.*3\/3 checks passed/);
+	t.mock.timers.tick(4000);
+	await settle();
+	assert.doesNotMatch(frame(s), /tested/);
+});
+
+test("failed checks remain after auto-exit until the parent processes that result", async () => {
+	const s = create({ nestedTools: ["delegate_check"], cwd: root });
+	await s.toolCall("delegate", { agent: "worker", task: "inspect", check: ["exit 2", "true"] });
+	const record = starts(s)[0];
+	s.tmux.windows.delete(windowFields(record).windowId);
+	reply(s, record);
+	await until(() => s.sent.length > 0);
+	await settle();
+	assert.match(frame(s), /✗ .*check failed.*\n.*\[1\/2\] exit 2 · exit 2/);
+	const status = await s.toolCall("delegation_status", {});
+	assert.match(status.content[0].text, /state: done — result status: done\n\s+check \(run by Squire\): fail/);
+	s.terminalKey("down");
+	s.terminalKey("right");
+	assert.match(frame(s), /✗ exit 2.*\n.*○ true · skipped/);
+	await s.fire("agent_settled", {});
+	await settle();
+	assert.match(frame(s), /check failed/);
+	await s.fire("context", { messages: s.sent.map(({ message }) => ({ ...message, role: "custom" })) });
+	await s.fire("agent_settled", {});
+	await settle();
+	assert.equal(frame(s), "");
+});
+
+test("the count-only footer separates checking from running and clears on close", async () => {
+	configure({ delegateWidgetMaxEntries: 0 });
+	const s = create({ nestedTools: ["delegate_check"], cwd: root });
+	await s.delegate("worker inspect");
+	await s.toolCall("delegate", { agent: "worker", task: "inspect", check: ["sleep 60"] });
+	const [other, checked] = starts(s);
+	reply(s, checked);
+	assert.match(s.statuses.at(-1)?.text ?? "", /1 running · 1 verifying/);
+	reply(s, other);
+	assert.match(s.statuses.at(-1)?.text ?? "", /1 verifying/);
+	await s.toolCall("delegation_close", { id: checked.id });
+	assert.equal(s.statuses.at(-1)?.text, undefined);
+	assert.equal(frame(s), "");
 });
 
 test("finished-open rows keep refreshing file-backed renames, clears and window exits after results stop running", async () => {

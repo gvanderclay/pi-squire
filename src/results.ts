@@ -7,11 +7,11 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { type ChildOutcome, ChildTasks } from "./child-tasks.ts";
+import { type ChildOutcome, ChildTasks, presentChecks } from "./child-tasks.ts";
 import type { ApprovedCheck } from "./delegate-check.ts";
 import type { DelegateHost } from "./host.ts";
 import { renderMessage } from "./render.ts";
-import { type CheckResult, runChecks } from "./result-check.ts";
+import { type CheckProgress, type CheckResult, runChecks } from "./result-check.ts";
 import { closeOutcome, goneOutcome } from "./result-close.ts";
 import { resultBodyBudget, resultDetails, resultText, runUsage } from "./result-message.ts";
 import { restoreRecords } from "./result-restore.ts";
@@ -99,6 +99,7 @@ export type DelegationState =
 	| "done"
 	| "gone"
 	| "running"
+	| "verifying"
 	| "window-closed"
 	| "unknown"
 	| AttemptState["phase"];
@@ -142,7 +143,8 @@ export function createResults(
 	const byRequest = new Map<string, StartedRecorded>();
 	/** Reply envelope ids a result message has already been sent for. */
 	const shown = new Set<string>();
-	const checking = new Map<string, { controller: AbortController; ids: Set<string> }>();
+	type CheckJob = { controller: AbortController; ids: Set<string>; progress?: CheckProgress };
+	const checking = new Map<string, CheckJob>();
 	const checkFor = (id: string) => [...checking.values()].find((check) => check.ids.has(id));
 	function stopChecks(): void {
 		for (const check of checking.values()) check.controller.abort();
@@ -178,7 +180,9 @@ export function createResults(
 
 	/** The footer counts the running delegations, and hides itself at zero. */
 	function updateFooter(): void {
-		presentation.update(ctx, running().length);
+		const active = running();
+		const verifying = active.filter(({ id }) => checkFor(id)).length;
+		presentation.update(ctx, active.length - verifying, verifying);
 	}
 
 	/** Rebuild the records from the session's entries, so a resume still recognises replies. */
@@ -372,9 +376,12 @@ export function createResults(
 		details: ReplyDetails,
 	): void {
 		const id = result.replyId;
-		const job = { controller: new AbortController(), ids: new Set(pending.map((record) => record.id)) };
+		const job: CheckJob = { controller: new AbortController(), ids: new Set(pending.map((record) => record.id)) };
 		checking.set(id, job);
-		void runChecks(approved, job.controller.signal)
+		void runChecks(approved, job.controller.signal, (progress) => {
+			job.progress = progress;
+			updateFooter();
+		})
 			.catch((error: unknown): CheckResult => ({ status: "error", runs: [], error: String(error) }))
 			.then((check) => {
 				if (checking.get(id) !== job || !ctx || !active()) return;
@@ -432,6 +439,7 @@ export function createResults(
 		processesChildren,
 	);
 
+	pi.on("agent_settled", () => presentation.changed());
 	pi.on("session_shutdown", () => {
 		if (replay) clearImmediate(replay);
 		replay = undefined;
@@ -450,7 +458,8 @@ export function createResults(
 		syncCloses,
 		running,
 		recordGone,
-		list: () => [...byId.values()],
+		list: () =>
+			presentChecks([...byId.values()], tasks.outcomes, tasks.checkReplies.values(), (id) => checkFor(id)?.progress),
 		find: (id) => byId.get(id),
 		completionReady: () =>
 			!tasks.failed && running().length === 0 && tasks.outcomes.length === 0 && tasks.checkReplies.size === 0,

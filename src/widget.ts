@@ -6,7 +6,7 @@ import { readTreeDisplay } from "./tree-registry.ts";
 import { visibleRecordFacts } from "./tree-view.ts";
 import { joinActivities } from "./widget-activity-join.ts";
 import { type Breadcrumb, BreadcrumbView, switchAncestor } from "./widget-ancestors.ts";
-import { type DelegateRow, DirectDelegateView, delegateTree } from "./widget-data.ts";
+import { canExpand, type DelegateRow, DirectDelegateView, delegateTree } from "./widget-data.ts";
 import { WidgetFocus } from "./widget-focus.ts";
 import { LiveActivityReader } from "./widget-live.ts";
 import { renderDelegateWidget } from "./widget-render.ts";
@@ -40,6 +40,7 @@ class Overview {
 	private reading = false;
 	private again = false;
 	private signature = "";
+	private redraw?: () => void;
 	private warning = "";
 	private countVisible: boolean | undefined;
 	private factsRevision = 0;
@@ -69,6 +70,7 @@ class Overview {
 					return switchAncestor(ctx, this.breadcrumb.parentSessionId, tmux, assertActive, this.live);
 				const row = this.rows.find((row) => row.key === key);
 				if (!row) throw new Error("delegate is no longer visible");
+				if (row.check && row.window !== "running") return;
 				await open(ctx, row.launchId);
 			},
 			close: async (key: string): Promise<void> => {
@@ -86,7 +88,7 @@ class Overview {
 					if (!expanded.delete(row.key) && row.parentKey) this.selection.select(row.parentKey);
 					return;
 				}
-				if (!row.descendantCount) return;
+				if (!canExpand(row)) return;
 				if (!expanded.has(row.key)) return void expanded.add(row.key);
 				const child = this.rows.find((candidate) => candidate.parentKey === row.key);
 				if (child) this.selection.select(child.key);
@@ -255,7 +257,11 @@ class Overview {
 			ancestryError: this.ancestryError,
 		};
 		const signature: string = JSON.stringify([rows, settings, options, Math.floor(Date.now() / 60_000)]);
-		if (signature === this.signature) return;
+		if (signature === this.signature) {
+			if (rows.slice(options.offset, options.offset + settings.maxEntries).some((row) => row.check?.progress))
+				this.redraw?.();
+			return;
+		}
 		this.signature = signature;
 		if (!this.breadcrumb && !this.ancestryError && (!rows.length || !settings.maxEntries)) {
 			this.ctx.ui.setWidget(DELEGATE_WIDGET_KEY, undefined);
@@ -265,6 +271,7 @@ class Overview {
 			DELEGATE_WIDGET_KEY,
 			(tui) => {
 				this.focus.attach(tui); // Pi 1.4.0 stable proxy follows renderer replacement.
+				this.redraw = (): void => tui.requestRender();
 				return {
 					render: (width: number) =>
 						renderDelegateWidget(rows, settings.maxEntries, width, this.ctx.ui.theme, Date.now(), {

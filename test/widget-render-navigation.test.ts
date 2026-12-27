@@ -35,6 +35,9 @@ test("focused viewport exposes hidden above/below counts and only focused hints"
 test("verification preserves step and elapsed time when clipping commands and strips terminal controls", () => {
 	const row: DelegateRow = {
 		...rows[0],
+		agent: "implementer",
+		identity: "implementer-auth-fix",
+		title: undefined,
 		state: "verifying",
 		running: false,
 		window: "gone",
@@ -45,6 +48,7 @@ test("verification preserves step and elapsed time when clipping commands and st
 		},
 	};
 	const lines = renderDelegateWidget([row], 1, 41, theme, 73000);
+	assert.match(lines[1], /◈ auth-fix · implementer · verifying$/);
 	assert.match(lines[2], /\[2\/2\] pnpm test .* · 1m 12s$/);
 	for (const expanded of [true, false]) {
 		for (let width = 1; width <= 80; width++) {

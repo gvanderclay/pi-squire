@@ -119,12 +119,14 @@ each group. A resumed delegate keeps one row keyed by its stable Pi session id, 
 delegation id or mutable title. Failed and stopped results keep their actual
 outcome labels; an open window or quiet session is not evidence of success.
 
-Rows show the recorded delegate identity in bold, the current native Pi session
-title when available, and task state. No title is repeated when it matches the
-identity. The recorded launch model (or result model when available) and
-transcript-file age appear when space permits: model is
-dropped first, then file age, before identity/state are compressed. At very
-narrow widths the state glyph remains beside the truncated identity.
+Rows show the delegate name in bold, a distinct Pi session title when
+available, the roster role and the task state. For example, a delegate named
+`implementer-auth-fix` appears as `auth-fix · implementer · running`.
+Explorer, implementer and reviewer have distinct theme colors; other roles
+use a neutral color. A custom `display_name` changes the name, not the role.
+As space narrows, the widget drops the model first, then the transcript age,
+then the role before shortening the name. At very narrow widths the state
+glyph remains beside the truncated name.
 `active … ago` is only a hint from transcript mtime. During verification,
 command timing replaces this hint. Each running row shows `working...`, regardless
 of live telemetry. Unchecked results have no second line.

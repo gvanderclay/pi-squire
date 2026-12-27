@@ -6,7 +6,14 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, type TestContext, test } from "node:test";
-
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import register from "../src/index.ts";
 import { classify } from "../src/limits.ts";
 import type { ClaudeReading } from "../src/usage.ts";
 import { FakeUsage, win } from "./fake-usage.ts";
@@ -17,9 +24,12 @@ import {
 	memorySession,
 	type RunFailure,
 	resetRoot,
+	root,
 	session,
+	sessionDir,
 	writeAgent,
 } from "./harness.ts";
+import { MemoryHost } from "./memory-host.ts";
 
 const FILE = join(agentDir, "pi-squire-limits.json");
 const START = Date.parse("2026-10-03T12:00:00.000Z");
@@ -500,6 +510,95 @@ function fallbackDelegate(fallbackEnv: string) {
 	return delegate;
 }
 
+const THROTTLE = {
+	provider: "alpha",
+	model: "fast-model",
+	errorMessage: '429: {"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}',
+	response: { status: 429, headers: { "Retry-After": "1" } },
+};
+
+test("a 429 recovered by Pi's own retry leaves the provider available and never switches models", async (t) => {
+	clock(t);
+	const child = fallbackDelegate("beta/other-model");
+	await child.start();
+	await child.fire("agent_start");
+	await child.fire("after_provider_response", THROTTLE.response);
+	await child.fire("agent_end", { messages: [{ role: "assistant", stopReason: "error", ...THROTTLE }] });
+	await child.run("completed");
+	assert.deepEqual(marks(), []);
+	assert.deepEqual(child.modelSets, []);
+	assert.equal(child.continuations.length, 0);
+	const p = parent();
+	await p.delegate("plain t");
+	assert.equal(p.host.started.length, 1);
+});
+
+test("a short reset waits once before the next request, then a persistent 429 settles", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: START });
+	const child = fallbackDelegate("");
+	await child.start();
+	await child.run("error", THROTTLE);
+	assert.equal(child.continuations.length, 1);
+	assert.equal(child.shutdowns(), 0);
+	let settled = false;
+	const retry = child.run("error", THROTTLE).then(() => {
+		settled = true;
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(999);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(settled, false);
+	t.mock.timers.tick(1);
+	await retry;
+	assert.deepEqual(child.modelSets, []);
+	assert.equal(child.continuations.length, 1);
+	assert.equal(child.shutdowns(), 1);
+});
+
+test("a fallback takes priority over waiting for a short throttle", async (t) => {
+	clock(t);
+	const child = fallbackDelegate("beta/other-model");
+	await child.run("error", THROTTLE);
+	assert.deepEqual(child.modelSets, ["beta/other-model"]);
+	assert.equal(child.continuations.length, 1);
+	assert.equal(marks()[0].clearsAt, START + 1000);
+});
+
+test("quota exhaustion and unknown or long throttle resets never schedule another same-model run", async (t) => {
+	clock(t);
+	const failures: RunFailure[] = [
+		{ ...THROTTLE, errorMessage: GO_LIMIT },
+		{ ...THROTTLE, errorMessage: '429: {"code":"insufficient_quota"}' },
+		{ ...THROTTLE, errorMessage: "429: account quota exhausted" },
+		{ ...THROTTLE, response: { status: 429, headers: { "retry-after": "1", "x-should-retry": "false" } } },
+		{ ...THROTTLE, response: undefined },
+		{ ...THROTTLE, response: { status: 429, headers: { "retry-after": "31" } } },
+	];
+	for (const failure of failures) {
+		const child = fallbackDelegate("");
+		await child.run("error", failure);
+		assert.equal(child.continuations.length, 0);
+		assert.equal(child.shutdowns(), 1);
+		await child.shutdown();
+	}
+});
+
+test("auth, refusal and permission errors cannot trigger recovery through availability wording", async (t) => {
+	clock(t);
+	for (const errorMessage of [
+		"401: credentials unavailable",
+		"403: service unavailable",
+		"429: policy refusal",
+		"429: invalid_api_key",
+	]) {
+		const child = fallbackDelegate("beta/other-model");
+		await child.run("error", { ...THROTTLE, errorMessage });
+		assert.equal(child.continuations.length, 0);
+		assert.deepEqual(marks(), []);
+		await child.shutdown();
+	}
+});
+
 test("a usage limit mid-run moves to the next usable, unmarked fallback and continues the session", async (t) => {
 	clock(t);
 	const delegate = fallbackDelegate("opencode-go/paid,nowhere/model,beta/other-model,alpha/deep-model");
@@ -664,6 +763,93 @@ const resultOf = (s: ReturnType<typeof parent>) =>
 		s.sent.find((m) => (m.message as { details?: { kind?: string } }).details?.kind === "result")?.message.content,
 	);
 
+async function sdkChild(t: TestContext, beforeStart?: () => void) {
+	const p = parent();
+	await p.delegate("plain t");
+	const model = fauxProvider({ provider: "alpha", models: [{ id: "fast-model" }], tokensPerSecond: 0 });
+	const settingsManager = SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 } });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir,
+		settingsManager,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		noContextFiles: true,
+		extensionFactories: [
+			(pi) => {
+				if (beforeStart) pi.on("agent_start", beforeStart);
+				register(pi, new MemoryHost());
+			},
+		],
+	});
+	await resourceLoader.reload();
+	const { session: child } = await createAgentSession({
+		cwd: root,
+		agentDir,
+		resourceLoader,
+		settingsManager,
+		model: model.getModel(),
+		sessionManager: SessionManager.create(root, sessionDir, { id: firstId(p) }),
+	});
+	t.after(async () => {
+		await child.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		child.dispose();
+	});
+	child.modelRuntime.registerNativeProvider(model.provider);
+	await child.bindExtensions({});
+	return { child, p, model };
+}
+
+test("Pi recovers a throttled delegate in place with the prior tool result and reports one reset retry", async (t) => {
+	const { child, p, model } = await sdkChild(t);
+	writeFileSync(join(root, "notes.txt"), "unique evidence");
+	const throttled = fauxAssistantMessage("uncommitted draft", {
+		stopReason: "error",
+		errorMessage: "429: rate limit exceeded. Resets in 20ms.",
+	});
+	let resumed = "";
+	model.setResponses([
+		fauxAssistantMessage(fauxToolCall("read", { path: "notes.txt" }), { stopReason: "toolUse" }),
+		throttled,
+		throttled,
+		({ messages }) => {
+			resumed = JSON.stringify(messages);
+			return fauxAssistantMessage("finished");
+		},
+	]);
+	await child.prompt("Read the note");
+	assert.equal(child.getLastAssistantText(), "finished");
+	assert.match(resumed, /unique evidence/);
+	assert.doesNotMatch(resumed, /uncommitted draft/);
+	assert.equal(child.messages.filter((message) => message.role === "toolResult").length, 1);
+	assert.equal(marks()[0].hits, 1);
+	p.scan.queue.push(reply(p, "done"));
+	p.events.emit("message:scan", {});
+	assert.match(resultOf(p), /Retried alpha\/fast-model after waiting/);
+	assert.doesNotMatch(resultOf(p), /fallback/);
+});
+
+test("stopping a delegate interrupts its reset wait", { timeout: 5000 }, async (t) => {
+	let starts = 0;
+	const waiting = Promise.withResolvers<void>();
+	const { child, model } = await sdkChild(t, () => {
+		if (++starts === 3) waiting.resolve();
+	});
+	const throttled = fauxAssistantMessage("", {
+		stopReason: "error",
+		errorMessage: "429: rate limit exceeded. Resets in 30s.",
+	});
+	model.setResponses([throttled, throttled, fauxAssistantMessage("unexpected result")]);
+	const running = child.prompt("Do the work");
+	await Promise.race([waiting.promise, running]);
+	assert.equal(starts, 3);
+	await child.abort();
+	await running;
+	assert.notEqual(child.getLastAssistantText(), "unexpected result");
+});
+
 test("a failed reply from a delegate that hit a usage limit carries the limit line after Status", async (t) => {
 	clock(t);
 	const p = parent();
@@ -681,7 +867,7 @@ test("a failed reply from a delegate that hit a usage limit carries the limit li
 	);
 });
 
-test("a done reply from a delegate that hit a usage limit says it finished on a fallback", async (t) => {
+test("a done reply and a usage mark alone do not prove a fallback", async (t) => {
 	clock(t);
 	const p = parent();
 	await p.start();
@@ -691,10 +877,8 @@ test("a done reply from a delegate that hit a usage limit says it finished on a 
 	p.events.emit("message:scan", {});
 	const lines = resultOf(p).split("\n");
 	assert.match(lines[0], / · done$/);
-	assert.equal(
-		lines[2],
-		"Usage limit: the delegate hit a usage limit on provider opencode-go; it is marked until 2026-10-03T12:05:00.000Z and later delegations skip it. It finished on a fallback model; its session names which.",
-	);
+	assert.match(lines[2], /Usage limit: .*provider opencode-go/);
+	assert.doesNotMatch(resultOf(p), /fallback/);
 });
 
 test("a failed reply with no matching mark has no limit line", async (t) => {

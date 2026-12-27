@@ -134,7 +134,9 @@ candidate's request and records the host's effective level. An availability swit
 can move a routed run only to another still-eligible frozen candidate. Policy,
 safety and refusal failures do not trigger that switch; this route fallback is
 not a repair or escalation policy, and it never falls through to an
-unrestricted legacy fallback or parent model.
+unrestricted legacy fallback or parent model. If no fallback remains, a
+[short rate-limit reset](results-and-recovery.md#usage-limits) can allow one
+continuation on the same model per launch. This does not relax a model pin.
 
 Resume and fork require fresh routing metadata for a bound role, in the same
 shape as `delegate`'s; their tool schemas declare only `category` and `data`

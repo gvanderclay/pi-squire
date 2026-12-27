@@ -15,6 +15,23 @@ const MAX_COOLDOWN: number = 6 * HOUR;
 const KEEP_EXPIRED: number = 24 * HOUR;
 const MAX_REASON = 300;
 const MAX_DELEGATIONS = 10;
+export const RATE_RETRY = "delegate-rate-retry";
+
+type RateRetry = { launchId: string; model: string; waitMs: number };
+
+/** A resume shares its predecessor's transcript, but gets its own retry. */
+export function rateRetry(
+	branch: readonly { type: string; customType?: string; data?: unknown }[],
+	launchId: string,
+): RateRetry | undefined {
+	for (const entry of branch) {
+		if (entry.type !== "custom" || entry.customType !== RATE_RETRY) continue;
+		const retry = entry.data as Partial<RateRetry> | undefined;
+		if (retry?.launchId === launchId && typeof retry.model === "string" && typeof retry.waitMs === "number")
+			return { launchId, model: retry.model, waitMs: retry.waitMs };
+	}
+	return undefined;
+}
 
 export type Mark = {
 	/** `provider` for a whole provider, `provider/model` for one model. */
@@ -94,8 +111,8 @@ export function activeMark(
 	);
 }
 
-const LIMIT_PATTERN =
-	/GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|Monthly .{0,40}allowance reached|insufficient_quota|quota exceeded|Individual quota reached|QUOTA_EXHAUSTED|subscription_sharing_usage_limit_exceeded|usage_limit_reached|usage limit reached|reached (?:their|your) .{0,40}(?:usage limit|allowance)|rate_limit_error/i;
+const QUOTA_PATTERN =
+	/GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|Monthly .{0,40}allowance reached|insufficient[ _]quota|quota[ _](?:exceeded|exhausted)|Individual quota reached|subscription_sharing_usage_limit_exceeded|usage_limit_reached|usage limit reached|reached (?:their|your) .{0,40}(?:usage limit|allowance)/i;
 
 /** The reset time an error text states: "try again in N units", "retry after", or a `resets_at` field. */
 function statedReset(message: string, now: number): number | undefined {
@@ -168,24 +185,30 @@ export function headerReset(response: Response | undefined, now = Date.now()): n
  * errors never are: OpenCode Go sends "429: Endpoint is unavailable" for an
  * outage, with quota left.
  */
-export function classify(message: string, now = Date.now()): { resetAt?: number } | undefined {
+export function classify(message: string, now = Date.now()): { resetAt?: number; temporary?: true } | undefined {
 	if (/overloaded|unavailable/i.test(message) || /^\s*5\d\d\b/.test(message)) return undefined;
+	const quota = QUOTA_PATTERN.test(message);
 	// Agy also uses RESOURCE_EXHAUSTED for failures with quota remaining.
-	if (/RESOURCE_EXHAUSTED/i.test(message) && !LIMIT_PATTERN.test(message)) return undefined;
-	if (!LIMIT_PATTERN.test(message) && !/^\s*429\b/.test(message)) return undefined;
+	const throttle =
+		/rate_limit_error/i.test(message) || (/^\s*429\b/.test(message) && !/RESOURCE_EXHAUSTED/i.test(message));
+	if (!quota && !throttle) return undefined;
 	const resetAt = statedReset(message, now);
-	return resetAt !== undefined && resetAt > now ? { resetAt } : {};
+	return {
+		...(resetAt !== undefined && resetAt > now ? { resetAt } : {}),
+		...(quota ? {} : { temporary: true }),
+	};
 }
 
 /**
  * Record a reactive mark for a delegate's usage-limit failure. The scope is
  * the provider, or only the model for a free model or `FreeUsageLimitError`.
+ * Only a temporary throttle with a provider-stated reset can schedule a retry.
  */
 export function recordLimit(
 	models: Models,
 	hit: { provider: string; model: string; message: string; delegation: string; response?: Response },
 	now = Date.now(),
-): void {
+): number | undefined {
 	const limit = classify(hit.message, now);
 	if (limit === undefined) return;
 	const single = isFree(models, hit.provider, hit.model) || /FreeUsageLimitError/i.test(hit.message);
@@ -193,17 +216,19 @@ export function recordLimit(
 	const marks = readMarks(now);
 	const old = marks.find((mark) => mark.scope === scope);
 	const hits = (old?.hits ?? 0) + 1;
+	const resetAt = headerReset(hit.response, now) ?? limit.resetAt;
 	const mark: Mark = {
 		scope,
 		reason: hit.message.slice(0, MAX_REASON),
 		recordedAt: now,
-		clearsAt:
-			headerReset(hit.response, now) ?? limit.resetAt ?? now + Math.min(FIRST_COOLDOWN * 2 ** (hits - 1), MAX_COOLDOWN),
+		clearsAt: resetAt ?? now + Math.min(FIRST_COOLDOWN * 2 ** (hits - 1), MAX_COOLDOWN),
 		source: "reactive",
 		hits,
 		delegations: [...(old?.delegations ?? []), hit.delegation].slice(-MAX_DELEGATIONS),
 	};
 	writeMarks([...marks.filter((item) => item !== old), mark]);
+	if (!limit.temporary || hit.response?.headers["x-should-retry"] === "false") return undefined;
+	return resetAt;
 }
 
 /**

@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Delegates now wait for Pi's automatic retries before recording a usage
+  limit. A temporary throttle with no eligible fallback gets one same-model
+  continuation per launch if the provider gives a reset within 30 seconds.
+  Explicit pins still hold. Recovery keeps completed tool results and omits
+  the failed draft from the next request.
+- Results report recorded recovery attempts instead of assuming a usage
+  mark and a successful reply mean a model switch. Updated the `done` reply
+  expectation in `test/usage-limits.test.ts`.
+
 ## [0.41.1] - 2026-12-27
 
 ### Added

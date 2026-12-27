@@ -5,10 +5,9 @@
 // settles, so its tmux window closes; the settle reply has been sent by
 // then, since the shutdown waits for the next event-loop turn. A failed run
 // exits too (the parent gets the error and the session file stays); only a
-// run the user stopped never exits. A run that ends on a usage limit first
-// moves to the agent's next fallback, from `PI_DELEGATE_FALLBACK`, and
-// continues there; it exits only when no fallback is left. An entry that is
-// an alias resolves to one model through Pi's own `--model` resolver. The user
+// run the user stopped never exits. Recovery runs before settlement, after
+// Pi's retries. Routed children keep their frozen candidates; legacy children
+// resolve aliases through Pi's own `--model` resolver. The user
 // taking over — typing here, or stopping a run — turns it off for the rest of
 // the session, with a notice; `/auto-exit` turns it back on.
 //
@@ -17,8 +16,11 @@
 // prompt, labelled `[delegate]`. Pi 1.2.0 already prepares the system prompt
 // for custom-message runs (earendil-works/pi#5581); this takeover remains the
 // package's pinned startup delivery path. task-replies.ts owns the answer.
+import timers from "node:timers/promises";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
+	type AgentBeforeSettleEvent,
+	type AgentBeforeSettleEventResult,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type ModelRegistry,
@@ -26,11 +28,12 @@ import {
 	resolveCliModel,
 } from "@earendil-works/pi-coding-agent";
 import { type Identity, writeIdentity } from "./identity.ts";
-import { activeMark, classify, type Response, recordLimit } from "./limits.ts";
+import { activeMark, classify, RATE_RETRY, type Response, rateRetry, recordLimit } from "./limits.ts";
 import { createPaseoApi } from "./paseo-api.ts";
 import { paseoAgentId } from "./paseo-child.ts";
-import { registerRoutingRuntime } from "./routing-runtime.ts";
+import { registerRoutingRuntime, switchRouted } from "./routing-runtime.ts";
 import type { TaskReplies } from "./task-replies.ts";
+import { LIVE_LAUNCH_ENV, liveLaunch } from "./widget-live.ts";
 
 /** The launch variable that carries the parent's resolved setting. */
 export const AUTO_EXIT_ENV = "PI_DELEGATE_AUTO_EXIT";
@@ -46,19 +49,17 @@ const ON_NOTICE = "delegate: auto-exit is on; this delegate closes after its nex
 type Message = { role?: string; stopReason?: unknown; errorMessage?: unknown; provider?: unknown; model?: unknown };
 
 /** A run that ended on a usage-limit error leaves a mark for every Pi session. */
-function recordUsageLimit(last: Message, ctx: ExtensionContext, response?: Response): void {
-	const { provider, model, errorMessage } = last;
-	if (typeof provider !== "string" || typeof model !== "string" || typeof errorMessage !== "string") return;
+function recordUsageLimit(from: Failure, ctx: ExtensionContext, response?: Response): number | undefined {
 	try {
-		recordLimit(ctx.modelRegistry, {
-			provider,
-			model,
-			message: errorMessage,
+		return recordLimit(ctx.modelRegistry, {
+			provider: from.provider,
+			model: from.id,
+			message: from.raw,
 			delegation: ctx.sessionManager.getSessionId(),
 			response,
 		});
 	} catch {
-		// A mark that cannot be written must not break the run's end.
+		return undefined; // A mark that cannot be written must not break the run's end.
 	}
 }
 
@@ -107,54 +108,43 @@ async function switchModel(
 	return undefined;
 }
 
-/**
- * A usage limit or an unavailable endpoint moves the run to the next fallback
- * that is usable and not marked, and continues it in this session; each
- * model is tried once, and never the one that just failed. Returns the setter
- * for what ended the last run: the failed model as `provider/id`, and why as
- * `<provider/model> <what happened>`.
- */
-function registerFallback(pi: ExtensionAPI, routed: () => boolean): (failure: Failure | undefined) => void {
-	/** The entries still to move to on a usage limit, in order: models or aliases. */
-	const fallback = (process.env[FALLBACK_ENV] ?? "")
-		.split(",")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry !== "");
-	/** The models already switched to or failed on, as `provider/id`. */
-	const tried = new Set<string>();
-	let failure: Failure | undefined;
-	pi.on("agent_before_settle", async (_event, ctx) => {
-		const from = failure;
-		failure = undefined;
-		if (from === undefined || routed()) return;
-		tried.add(from.model);
-		const next = await switchModel(pi, ctx, fallback, tried);
-		if (next === undefined) return;
-		const content = `[delegate] ${from.reason}, so this session switched to ${next}. Carry on with the task from where it stopped.`;
-		return { continue: true, entries: [{ type: "custom_message", customType: "delegate", content, display: true }] };
-	});
-	return (value) => {
-		failure = value;
-	};
+type Failure = { provider: string; id: string; model: string; reason: string; raw: string };
+const MAX_RESET_WAIT_MS = 30_000;
+
+function canWait(
+	ctx: ExtensionContext,
+	launchId: string,
+	from: Failure,
+	resetAt: number | undefined,
+): resetAt is number {
+	if (resetAt === undefined || resetAt - Date.now() > MAX_RESET_WAIT_MS) return false;
+	if (ctx.model?.provider !== from.provider || ctx.model.id !== from.id) return false;
+	return !rateRetry(ctx.sessionManager.getBranch(), launchId);
 }
 
-/** A failed run that should move to a fallback: the model it failed on, and why. */
-type Failure = { model: string; reason: string; raw?: string };
-
 /** Why a failed run should move to a fallback, with `reason` as `<provider/model> <what happened>`; undefined when it should not. */
-function fallbackReason(last: Message | undefined): Failure | undefined {
-	const error = last?.errorMessage;
-	if (typeof error !== "string") return undefined;
-	const model = `${String(last?.provider)}/${String(last?.model)}`;
-	if (classify(error) !== undefined) return { model, reason: `${model} hit a usage limit`, raw: error };
+function fallbackReason(last: Message, response?: Response): Failure | undefined {
+	const { provider, model: id, errorMessage: error } = last;
+	if (typeof provider !== "string" || typeof id !== "string" || typeof error !== "string") return undefined;
+	if (response?.status === 401 || response?.status === 403) return undefined;
 	if (
-		(last?.provider === "agy-native" || last?.provider === "agy-acp") &&
+		/^\s*(401|403)\b|unauthorized|forbidden|permission[ _-]denied|authentication|invalid[ _-]api[ _-]key|policy|safety|refus|not allowed/i.test(
+			error,
+		)
+	)
+		return undefined;
+	const model = `${provider}/${id}`;
+	const failed = { provider, id, model, raw: error };
+	if (classify(error) !== undefined) return { ...failed, reason: `${model} hit a usage limit` };
+	if (
+		(provider === "agy-native" || provider === "agy-acp") &&
 		/RESOURCE_EXHAUSTED\s*\(code 429\)|Antigravity rate limited/i.test(error)
 	) {
-		return { model, reason: `${model} returned a resource-exhausted error (${error})`, raw: error };
+		return { ...failed, reason: `${model} returned a resource-exhausted error (${error})` };
 	}
 	// Pi has already retried an unavailable endpoint; it marks nothing, but this run moves on.
-	if (/unavailable/i.test(error)) return { model, reason: `${model} was unavailable (${error})`, raw: error };
+	if (/unavailable|overloaded|^\s*(502|503|504)\b/i.test(error))
+		return { ...failed, reason: `${model} was unavailable (${error})` };
 	return undefined;
 }
 
@@ -178,16 +168,83 @@ function shutdownWhenActive(ctx: ExtensionContext, active: () => boolean): void 
 	});
 }
 
-function registerChildFallback(
-	pi: ExtensionAPI,
-	identity: () => Identity | undefined,
-): (failure: Failure | undefined) => void {
+type Retry = { launchId: string; model: string; resetAt: number };
+
+// Pi has no active run signal at before-settle. agent_start is awaited before the request and is abortable.
+async function waitForReset(pi: ExtensionAPI, signal: AbortSignal | undefined, pending: Retry): Promise<void> {
+	const waitMs = Math.max(0, pending.resetAt - Date.now());
+	try {
+		await timers.setTimeout(waitMs, undefined, { signal });
+	} catch (error) {
+		if (signal?.aborted) return;
+		throw error;
+	}
+	pi.appendEntry(RATE_RETRY, { launchId: pending.launchId, model: pending.model, waitMs });
+}
+
+function continuation(event: AgentBeforeSettleEvent, content: string): AgentBeforeSettleEventResult {
+	const entries = [...event.entries];
+	// As in Pi's native retries, keep the failed draft in history but out of the next model request.
+	const last = event.context?.contextEntries.findLast(
+		({ sourceEntry }) => sourceEntry.type === "message" && sourceEntry.message.role === "assistant",
+	);
+	if (last?.messages.some((message) => message.role === "assistant" && message.stopReason === "error"))
+		entries.push({ type: "context_edit", targetId: last.sourceEntry.id, replacement: null });
+	entries.push({ type: "custom_message", customType: "delegate", content, display: true });
+	return { continue: true, entries };
+}
+
+function registerChildFallback(pi: ExtensionAPI, identity: () => Identity | undefined): void {
 	const routing = registerRoutingRuntime(pi, () => identity() !== undefined);
-	const legacyFailure = registerFallback(pi, routing.active);
-	return (value: Failure | undefined): void => {
-		if (routing.active()) routing.failure(value);
-		else legacyFailure(value);
-	};
+	const fallback = (process.env[FALLBACK_ENV] ?? "")
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+	const tried = new Set<string>();
+	const seed = process.env[LIVE_LAUNCH_ENV];
+	let failure: Failure | undefined;
+	let response: Response | undefined;
+	let retry: Retry | undefined;
+	pi.on("agent_start", async (_event, ctx) => {
+		failure = undefined;
+		response = undefined;
+		const pending = retry;
+		retry = undefined;
+		if (pending) await waitForReset(pi, ctx.signal, pending);
+	});
+	pi.on("agent_settled", () => {
+		retry = undefined;
+	});
+	pi.on("after_provider_response", (event) => {
+		response = { status: event.status, headers: event.headers };
+	});
+	pi.on("agent_end", (event, ctx) => {
+		const last = event.messages.findLast((message) => message.role === "assistant");
+		failure =
+			identity() && !ctx.signal?.aborted && last?.stopReason === "error" ? fallbackReason(last, response) : undefined;
+	});
+	pi.on("agent_before_settle", async (event, ctx) => {
+		const from = failure;
+		failure = undefined;
+		if (!from) return;
+		const resetAt = recordUsageLimit(from, ctx, response);
+		const route = routing();
+		if (route === null) return;
+		tried.add(from.model);
+		const next = route ? await switchRouted(pi, ctx, route, from) : await switchModel(pi, ctx, fallback, tried);
+		if (next === null) return;
+		let content: string;
+		if (next) {
+			content = `[delegate] ${from.reason}, so this session switched to ${next}. Carry on with the task from where it stopped.`;
+		} else {
+			const sessionId = ctx.sessionManager.getSessionId();
+			const launchId = route?.launchId ?? liveLaunch(seed, sessionId) ?? sessionId;
+			if (!canWait(ctx, launchId, from, resetAt)) return;
+			retry = { launchId, model: from.model, resetAt };
+			content = `[delegate] ${from.model} was rate limited. This session is retrying after the reset. Continue from where the task stopped.`;
+		}
+		return continuation(event, content);
+	});
 }
 
 async function autoArchive(
@@ -290,7 +347,7 @@ export function registerChild(
 	identity: () => Identity | undefined,
 	active: () => boolean = () => true,
 ): void {
-	const setFailure = registerChildFallback(pi, identity);
+	registerChildFallback(pi, identity);
 
 	let armed = false;
 	/** Whether the run that just ended finished without the user stopping it. */
@@ -323,14 +380,8 @@ export function registerChild(
 		if (event.source !== "extension") disarm(ctx);
 	});
 
-	// The latest provider response of the current run; its headers may state the reset.
-	let response: Response | undefined;
-	pi.on("agent_start", async () => {
+	pi.on("agent_start", () => {
 		completed = false;
-		response = undefined;
-	});
-	pi.on("after_provider_response", async (event) => {
-		response = { status: event.status, headers: event.headers };
 	});
 
 	// Stopped mid-text the last message says `aborted`; stopped during a tool
@@ -341,8 +392,6 @@ export function registerChild(
 		if (!identity()) return;
 		const stopped = last?.stopReason === "aborted" || ctx.signal?.aborted === true;
 		if (stopped) disarm(ctx);
-		if (!stopped && last?.stopReason === "error") recordUsageLimit(last, ctx, response);
-		setFailure(stopped ? undefined : fallbackReason(last));
 		// A failure ends the work like a completion: the parent gets the error, the session file stays.
 		completed = !stopped;
 	});

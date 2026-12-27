@@ -1,12 +1,12 @@
 // The text and details of the one message the parent receives for a settled delegation.
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { readMarks } from "./limits.ts";
+import { rateRetry, readMarks } from "./limits.ts";
 import { cwdLine, modelLabel } from "./render.ts";
 import { checkLines } from "./result-check.ts";
 import { sessionIdOf } from "./result-sessions.ts";
 import type { StartedRecorded } from "./result-types.ts";
 import type { Inbound, MessageDetails, TaskQuote } from "./results.ts";
-import { servedSummary } from "./routing-provenance.ts";
+import { readActiveBranch, servedSummary } from "./routing-provenance.ts";
 import type { RoutingEvidence } from "./routing-types.ts";
 import { runTokens, type SessionUsage } from "./session-usage.ts";
 import { DEFAULT_RESULT_BODY_BYTES, resultBodyBytes } from "./settings.ts";
@@ -95,16 +95,38 @@ export function resultBodyBudget(warn: (text: string) => void): number {
 	}
 }
 
-/** The line naming a usage-limit mark this delegation recorded, if any; a `done` delegation finished on a fallback. */
-function limitLine(sessionId: string, status: string): string | undefined {
+function retryNote(session: string | undefined, launchId: string): string {
+	if (!session) return "";
+	try {
+		const retry = rateRetry(readActiveBranch(session).entries, launchId);
+		return retry ? ` Retried ${retry.model} after waiting ${retry.waitMs} ms.` : "";
+	} catch {
+		// A missing or unreadable transcript is not evidence of a retry.
+		return "";
+	}
+}
+
+function limitLine(
+	delegation: StartedRecorded,
+	session: string | undefined,
+	failed: boolean,
+	evidence?: RoutingEvidence,
+): string | undefined {
 	const now = Date.now();
-	const mark = readMarks(now).find((item) => item.delegations.includes(sessionId));
+	const mark = readMarks(now).find(
+		(item) => item.recordedAt >= (delegation.startedAt ?? 0) && item.delegations.includes(sessionIdOf(delegation)),
+	);
 	if (mark === undefined) return undefined;
 	const scope = mark.scope.includes("/") ? `model ${mark.scope}` : `provider ${mark.scope}`;
 	const until = new Date(mark.clearsAt).toISOString();
+	const switches = evidence?.complete ? evidence.fallbacks.map(({ from, to }) => `${from} → ${to}`) : [];
+	const pin =
+		failed && delegation.routing?.modelPinned === true
+			? ` No fallback available: model pinned to ${delegation.model}.`
+			: "";
 	return `Usage limit: the delegate hit a usage limit on ${scope}; ${
 		mark.clearsAt > now ? `it is marked until ${until} and later delegations skip it.` : `it was marked until ${until}.`
-	}${status === "done" ? " It finished on a fallback model; its session names which." : ""}`;
+	}${switches.length ? ` Fallback: ${switches.join(", ")}.` : ""}${retryNote(session, delegation.id)}${pin}`;
 }
 
 /** The details that say a delegation reopened an earlier one's session. */
@@ -168,7 +190,8 @@ export function resultDetails(
 		cut === undefined
 			? reply.body
 			: `${cut.head}\n[delegate] ${omittedKiB(cut.omitted)} KiB omitted here; ${fullReply(payload.path)}\n${cut.tail}`;
-	const limit = reply.status === "stopped" ? undefined : limitLine(sessionIdOf(delegation), reply.status);
+	const limit =
+		reply.status === "stopped" ? undefined : limitLine(delegation, session, reply.status === "failed", evidence);
 	return {
 		kind: "result",
 		...(usage === undefined ? {} : { usage }),

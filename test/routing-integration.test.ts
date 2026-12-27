@@ -59,7 +59,7 @@ function recordedRoute(s: ReturnType<typeof session>, id: string): RoutingRecord
 	return (s.entries.find((entry) => entry.data.id === id)!.data as { routing: RoutingRecord }).routing;
 }
 /** Deliver a delegate's reply for a routed call, as the mail provider would. */
-function deliver(s: ReturnType<typeof session>, id: string): void {
+function deliver(s: ReturnType<typeof session>, id: string, status = "done"): void {
 	const requestId = (s.entries.find((entry) => entry.data.id === id)!.data as { requestId: string }).requestId;
 	s.events.emit("message:inbound", {
 		envelope: {
@@ -67,7 +67,7 @@ function deliver(s: ReturnType<typeof session>, id: string): void {
 			from: id,
 			to: s.parent,
 			in_reply_to: [requestId],
-			status: "done",
+			status,
 			ts: "",
 			body: "the answer",
 		},
@@ -334,6 +334,49 @@ test("resume and fork revalidate policy/metadata, retain private inherited conte
 	assert.equal(resumed.routing.request.data, "private");
 	assert.equal(s.tmux.opened.length, 3);
 	assert.ok(window.argv.includes("--session-id"));
+});
+
+test("a rate-limited pin tells the parent why it could not switch models", async (t) => {
+	configure();
+	const parent = session({ extraModels: MODELS });
+	const started = await routed(parent, { model: MODEL_A });
+	const route = recordedRoute(parent, started.id);
+	sessionFile(started.id, route);
+	process.env[ROUTING_ENV] = JSON.stringify(route);
+	t.after(() => {
+		delete process.env[ROUTING_ENV];
+	});
+	const child = session({ parent: started.id, parentEnv: parent.parent, parentModel: MODEL_A, extraModels: MODELS });
+	await child.run("error", {
+		provider: "alpha",
+		model: "route-a",
+		errorMessage: "429: rate limit exceeded",
+	});
+	deliver(parent, started.id, "failed");
+	assert.match(resultFor(parent, started.id), /No fallback available: model pinned to alpha\/route-a/);
+});
+
+test("a pinned route can wait for one short reset but cannot escape to a legacy fallback", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	const route = frozenRoute();
+	route.candidates = route.candidates.slice(0, 1);
+	process.env[ROUTING_ENV] = JSON.stringify(route);
+	t.after(() => {
+		delete process.env[ROUTING_ENV];
+	});
+	const child = session({ parentEnv: "root-parent", parentModel: MODEL_A, extraModels: MODELS, fallbackEnv: MODEL_B });
+	const failure = { provider: "alpha", model: "route-a", errorMessage: "429: retry after 30 seconds" };
+	await child.run("error", failure);
+	assert.equal(child.continuations.length, 1);
+	assert.deepEqual(child.modelSets, []);
+	const continued = child.run("completed");
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(30_000);
+	await continued;
+	await child.fire("session_start", { reason: "reload" });
+	await child.run("error", failure);
+	assert.equal(child.continuations.length, 1);
+	assert.deepEqual(child.modelSets, []);
 });
 
 test("routed runtime fallback is constrained, per-candidate, durable on reload and refuses policy evasion", async () => {

@@ -7,23 +7,20 @@ import type { Candidate, RoutingRecord } from "./routing-types.ts";
 
 export { parseRuntimeRouting } from "./routing-record.ts";
 
-type Failure = { model: string; reason: string; raw?: string };
-type Runtime = {
-	active(): boolean;
-	failure(value: Failure | undefined): void;
-};
-export function registerRoutingRuntime(pi: ExtensionAPI, isChild: () => boolean): Runtime {
-	let active = false;
-	let route: RoutingRecord | undefined;
-	let failure: Failure | undefined;
+/** Undefined means legacy; null means a routed attempt whose recovery is blocked. */
+export function registerRoutingRuntime(
+	pi: ExtensionAPI,
+	isChild: () => boolean,
+): () => RoutingRecord | null | undefined {
+	let route: RoutingRecord | null | undefined;
 	pi.on("session_start", (_event, ctx) => {
+		route = undefined;
 		if (!isChild()) return;
 		const entries: ProvenanceEntry[] = ctx.sessionManager.getBranch() as ProvenanceEntry[];
 		const saved: ProvenanceEntry | undefined = entries.findLast(
 			(entry) => entry.type === "custom" && entry.customType === ROUTING_ATTEMPT,
 		);
 		const raw: string | undefined = process.env[ROUTING_ENV];
-		active = raw !== undefined || saved !== undefined;
 		try {
 			route = saved ? parseRuntimeRouting(saved.data) : undefined;
 			if (raw !== undefined) route = parseRuntimeRouting(JSON.parse(raw));
@@ -37,47 +34,26 @@ export function registerRoutingRuntime(pi: ExtensionAPI, isChild: () => boolean)
 			)
 				pi.appendEntry(ROUTING_ATTEMPT, route);
 		} catch (error) {
-			route = undefined;
+			route = null;
 			ctx.ui.notify(`delegate: routed fallback blocked: ${String((error as Error).message)}`, "error");
 		}
 	});
-	pi.on("agent_before_settle", async (_event, ctx) => {
-		const from: Failure | undefined = failure;
-		failure = undefined;
-		if (!active || !route || !from || /policy|safety|refus|not allowed/i.test(from.raw ?? from.reason)) return;
-		const next: string | undefined = await switchRouted(pi, ctx, route, from);
-		if (!next) return;
-		return {
-			continue: true,
-			entries: [
-				{
-					type: "custom_message",
-					customType: "delegate",
-					content: `[delegate] ${from.reason}; switched to eligible fallback ${next}. Continue the same task.`,
-					display: true,
-				},
-			],
-		};
-	});
-	return {
-		active: () => active,
-		failure: (value: Failure | undefined): void => {
-			failure = value;
-		},
-	};
+	return () => route;
 }
-async function switchRouted(
+
+/** Null blocks same-model recovery too: we cannot verify the failed model belongs to this attempt. */
+export async function switchRouted(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	route: RoutingRecord,
-	from: Failure,
-): Promise<string | undefined> {
+	from: { model: string; raw: string },
+): Promise<string | null | undefined> {
 	const branch: ProvenanceEntry[] = ctx.sessionManager.getBranch() as ProvenanceEntry[];
 	const boundary: number = branch.findIndex(
 		(entry) =>
 			entry.customType === ROUTING_ATTEMPT && (entry.data as RoutingRecord | undefined)?.launchId === route.launchId,
 	);
-	if (boundary < 0 || !route.candidates.some((item) => item.model === from.model)) return undefined;
+	if (boundary < 0 || !route.candidates.some((item) => item.model === from.model)) return null;
 	const tried: Set<string> = new Set(servedModels(branch.slice(boundary + 1)).map((item) => item.model));
 	tried.add(from.model);
 	tried.add(route.selected);
@@ -95,7 +71,7 @@ async function switchRouted(
 		pi.appendEntry(ROUTING_FALLBACK, {
 			from: from.model,
 			to: candidate.model,
-			reason: (from.raw ?? from.reason).slice(0, 4096),
+			reason: from.raw.slice(0, 4096),
 			requestedThinking: candidate.thinking,
 			effectiveThinking: pi.getThinkingLevel(),
 		});

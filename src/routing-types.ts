@@ -60,6 +60,8 @@ export type RoutingRecord = {
 		tools: string[];
 	};
 	selected: string;
+	/** An explicit or locked model, rather than a route with one surviving candidate. */
+	modelPinned?: true;
 	reason: string;
 	launchId?: string;
 	tieTurn?: number;

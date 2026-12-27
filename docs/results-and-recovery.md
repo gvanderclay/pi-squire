@@ -240,10 +240,11 @@ the cached, explicitly applicable quota observations described under
 [Role/task routing](routing.md#role-task-routing); reactive marks still
 constrain their candidates.
 
-When a delegate's run ends on a usage-limit error, it records a mark in
-`pi-squire-limits.json` in Pi's agent directory, which every Pi session on the
-machine reads. Quota messages count, and so does a `429` that survived Pi's
-retries; overloaded and `5xx` errors do not. Antigravity's
+Squire waits for Pi's automatic retries to finish. If Pi recovers, Squire
+does not record a usage limit. Otherwise a quota error or a persistent
+`429` records a mark in `pi-squire-limits.json` in Pi's agent directory,
+which every Pi session on the machine reads. Overloaded and `5xx` errors
+do not record a mark. Antigravity's
 `Individual quota reached` or `QUOTA_EXHAUSTED` counts as quota exhaustion,
 with compound reset delays such as `Resets in 1h11m59s`. Bare
 `RESOURCE_EXHAUSTED` is not enough to create a quota mark; Agy's generic
@@ -270,14 +271,24 @@ the result details list the skipped models under `skipped`. When every
 candidate is marked or unusable, the call is refused with one line per
 candidate and why it was skipped.
 
-The launch also passes the candidates after the chosen one to the delegate as
-`PI_DELEGATE_FALLBACK` (none for an explicit model). When a delegate's run
-ends on a usage limit, it switches its session to the first of them that has
-credentials and is not marked, adds a message saying so, and continues the
-task there, so work done so far is kept. An alias resolves to one model, as
-it would in Pi's `--model`. Each model is tried once, never the one that just
-failed; when none is left, the run fails as before. A `done` result from such a delegate
-carries the `Usage limit:` line too, saying it finished on a fallback.
+A legacy launch passes the remaining candidates to the delegate as
+`PI_DELEGATE_FALLBACK` (none for an explicit model). An alias resolves to
+one model, as it would in Pi's `--model`. Routed delegates use only the
+eligible candidates frozen at launch.
+
+After a usage limit, unavailable endpoint, overload or HTTP 502–504, the
+delegate tries the next untried candidate that has credentials and is not
+marked. It continues in the same session with completed tool results intact.
+The failed draft stays in the transcript but is omitted from the next request.
+Authentication errors, permission denials and refusals do not trigger recovery.
+
+When no fallback is available, a temporarily throttled delegate can continue
+once on the same model, even when pinned. The provider must state a reset
+within 30 seconds. Squire waits until that reset; stopping the run cancels
+the wait. A quota exhaustion, an unknown reset or a longer delay gets no
+extra attempt. Pi's normal retry settings still apply to the continuation.
+The `Usage limit:` line reports the mark and any recorded reset retry.
+A successful reply alone is not evidence that the delegate switched models.
 
 Before a launch, pi-squire also reads the OpenCode Go quota for a paid
 `opencode-go` candidate (`GET https://opencode.ai/zen/go/v1/usage`, with the

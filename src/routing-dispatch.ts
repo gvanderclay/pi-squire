@@ -86,6 +86,7 @@ export function createRoutingDispatch(
 				excluded: resolved.excluded,
 				observations: observe(facts, quota, selectedTools),
 				selected: selected.model,
+				...(options.model === undefined ? {} : { modelPinned: true as const }),
 				reason: "qualified route preview; tie is admitted at dispatch",
 			};
 			return routedChoice(routing, resolved.excluded, notices);

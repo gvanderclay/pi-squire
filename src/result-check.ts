@@ -8,6 +8,7 @@ const OUTPUT_LIMIT = 1024 * 1024;
 const TAIL_LINES = 20;
 const LINE_LIMIT = 200;
 const CANCELED = "canceled because the delegation closed";
+export const SKIPPED_CHECK = "No completed Squire check. Verify independently before accepting.";
 const FAILURE = /\b(?:fail(?:ed|ure)?|\w*error|not ok|panicked)\b|[✗×]/i;
 const FRAME = /^(?:at\s|File ["']|#\d+\s)|\bat\s+\S+:\d+/;
 const DEPENDENCY = /(?:^|[\s(/])(?:node_modules|vendor|site-packages|\.venv|deps)[/\\]|\bnode:internal\b/;

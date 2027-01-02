@@ -22,7 +22,6 @@ import { sessionHeaderCwd, sessionIdOf, sessionThinking } from "./result-session
 import { deriveState, finishedModel, locateSession, type StartedRecorded } from "./results.ts";
 import type { ResumeDeps, ResumeRequest } from "./resume.ts";
 import { assertRoutingSource } from "./routing-inheritance.ts";
-import { parseRoutingRequest } from "./routing-policy.ts";
 import { ownerDetails, sessionIsOwned } from "./session-owner.ts";
 import { sessionContext } from "./session-usage.ts";
 import { assertResumeAuthority } from "./tree-view.ts";
@@ -32,7 +31,7 @@ import type { WindowStates } from "./window-state.ts";
  * Steps 3 and 4: no process of this delegate is left. A running delegate is
  * mailed instead; tmux that cannot be asked proves nothing; a window of the
  * record that still runs its program is refused. A window whose program exited
- * passes, and the resume closes it first.
+ * passes; the resume rechecks it before closing it after planning.
  */
 export function windowCheck(record: StartedRecorded, windows: WindowStates): void {
 	const window = windows.state(record);
@@ -239,16 +238,6 @@ function assertRecordedBinding(record: StartedRecorded, agent: Agent): void {
 		throw new Error("routing_profile changed; resume/fork refused to discard prior routing guarantees");
 }
 
-function assertRoutingBinding(record: StartedRecorded, agent: Agent, request: unknown, path: string): void {
-	assertRecordedBinding(record, agent);
-	if (request !== undefined && !agent.routingProfile) throw new Error("routing metadata requires routing_profile");
-	assertRoutingSource(
-		agent,
-		{ path, sessionId: sessionIdOf(record) },
-		agent.routingProfile ? parseRoutingRequest(request) : undefined,
-	);
-}
-
 /** A new routed attempt cannot reuse the old immutable launchEnv seed. */
 export function assertFrozenPaseoSource(record: StartedRecorded, agent: Agent, path: string): void {
 	if (record.routingVersion || record.routing || agent.routingProfile)
@@ -280,10 +269,12 @@ export async function settleModel(
 	const thinking = request.thinking ?? defaults.thinking;
 	const badThinking = deps.thinkingProblem(thinking);
 	if (badThinking !== undefined) throw new Error(badThinking);
-	assertRoutingBinding(record, agent, request.routing, session.path);
+	assertRecordedBinding(record, agent);
+	const source = { path: session.path, sessionId: sessionIdOf(record) };
 	if (agent.routingProfile) {
 		if (!deps.chooseRouting) throw new Error("routed resume/fork is unsupported by this host");
 		const chosen = await deps.chooseRouting(agent, request.routing, ctx, {
+			source,
 			model: agent.locked.includes("model") ? defaults.models[0] : request.model,
 			thinking: agent.locked.includes("thinking")
 				? (defaults.thinking as import("./agents.ts").Thinking)
@@ -294,6 +285,8 @@ export async function settleModel(
 			chosen: notice === undefined ? chosen : { ...chosen, notices: [notice, ...chosen.notices] },
 		};
 	}
+	if (request.routing != null) throw new Error("routing metadata requires routing_profile");
+	assertRoutingSource(agent, source, undefined);
 	const chosen = await deps.chooseModel(request.model, agent, ctx.modelRegistry, defaults.models);
 	return { thinking, chosen: notice === undefined ? chosen : { ...chosen, notices: [notice, ...chosen.notices] } };
 }

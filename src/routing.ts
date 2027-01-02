@@ -1,4 +1,5 @@
 import type { Thinking } from "./agents.ts";
+import { routingProfile } from "./routing-policy.ts";
 import type {
 	AuthorProof,
 	Candidate,
@@ -39,10 +40,7 @@ export function resolveRouting(
 	inputs: RoutingInputs,
 	override?: Override,
 ): Resolution {
-	const profile: RoutingPolicy["profiles"][string] | undefined = Object.hasOwn(policy.profiles, profileName)
-		? policy.profiles[profileName]
-		: undefined;
-	if (!profile) throw new Error(`unknown routing profile ${profileName}`);
+	const profile: RoutingPolicy["profiles"][string] = routingProfile(policy, profileName);
 	const route: Route | undefined = profile.routes[request.category];
 	if (!route) throw new Error(`profile ${profileName} has no ${request.category} route`);
 	const independentReview: boolean = profile.independentReview === true || request.review !== undefined;

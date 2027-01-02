@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { type Tool, type ToolCall, validateToolArguments } from "@earendil-works/pi-ai";
 import { clearMarks, recordLimit, recordProactive } from "../src/limits.ts";
 import { ROUTING_ENV } from "../src/routing-launch.ts";
 import { type ProvenanceEntry, ROUTING_ATTEMPT, routingEvidence } from "../src/routing-provenance.ts";
@@ -17,9 +18,12 @@ beforeEach(() => {
 });
 after(cleanup);
 const request: RoutingRequest = { category: "standard", data: "private" };
-function configure(profile = "worker") {
+const defaults = { category: "standard", data: "unknown" } as const;
+function configure(profile = "worker", configured?: typeof defaults) {
 	writeAgent("role", agentFile({ routing_profile: profile, tools: "read,bash" }));
-	writeFileSync(join(agentDir, "squire", "routing.json"), JSON.stringify(policy()));
+	const p = policy();
+	if (configured) p.profiles[profile].defaults = configured;
+	writeFileSync(join(agentDir, "squire", "routing.json"), JSON.stringify(p));
 }
 const routed = async (s: ReturnType<typeof session>, options: Record<string, unknown> = {}) =>
 	(await s.toolCall("delegate", { agent: "role", task: "inspect this fixture", routing: request, ...options }))
@@ -101,6 +105,188 @@ test("unbound roles ignore optional policy files; bound roles require valid poli
 	writeAgent("bad", agentFile({ routing_profile: "[]" }));
 	await assert.rejects(s.toolCall("delegate", { agent: "bad", task: "bad" }), /disabled.*routing_profile/);
 	assert.equal(s.tmux.opened.length, 1);
+});
+
+test("routing defaults fill only omissions on the opted-in role and freeze the effective request", async () => {
+	configure("worker", defaults);
+	writeAgent("legacy", agentFile({}));
+	writeAgent("strict", agentFile({ routing_profile: "reviewer" }));
+	const s = session({ extraModels: MODELS });
+	const args = { agent: "role", task: "inspect" };
+	await assert.rejects(s.toolCall("delegate", { ...args, agent: "legacy", routing: {} }), /requires an agent/);
+	await assert.rejects(s.toolCall("delegate", { ...args, agent: "strict" }), /category and data required/);
+	for (const routing of [null, [], "", { category: null }, { data: ["private"] }, { category: "cheap" }, { typo: 1 }])
+		await assert.rejects(s.toolCall("delegate", { ...args, routing }), /routing/);
+	await assert.rejects(routed(s, { routing: { safePublicContext: true } }), /requires data public/);
+	await assert.rejects(routed(s, { routing: { requirements: { tools: ["edit"] } } }), /unavailable role tools/);
+	await assert.rejects(routed(s, { routing: { category: "bounded" }, model: MODEL_D }), /public-only/);
+	assert.equal(s.sendCalls.length, 0);
+	const first = (await s.toolCall("delegate", args)).structuredContent as { id: string };
+	assert.deepEqual(recordedRoute(s, first.id).request, defaults);
+	assert.deepEqual(JSON.parse(s.tmux.opened[0].env[ROUTING_ENV]).request, defaults);
+	assert.deepEqual((await routed(s, { routing: { data: "private" } })).routing.request, request);
+	const bounded = await routed(s, { routing: { category: "bounded" } });
+	assert.deepEqual(bounded.routing.request, { category: "bounded", data: "unknown" });
+	assert.notEqual(bounded.model, MODEL_D);
+	const explicit = { category: "bounded", data: "public", safePublicContext: true };
+	assert.equal((await routed(s, { routing: explicit })).model, MODEL_D);
+});
+
+test("tool schemas accept partial routing but guard explicit fields before Pi can coerce or drop them", async () => {
+	configure("worker", defaults);
+	const s = session({ extraModels: MODELS });
+	await s.start();
+	for (const name of ["delegate", "delegation_resume", "delegation_fork"]) {
+		const tool = s.tool(name) as Tool & { prepareArguments?(args: unknown): unknown };
+		const prepare = tool.prepareArguments;
+		assert.ok(prepare);
+		const target: ToolCall["arguments"] = name === "delegate" ? { agent: "role" } : { id: "source" };
+		const inputs: ToolCall["arguments"][] = [
+			{},
+			{ category: "bounded" },
+			{ data: "private" },
+			{ review: { authors: ["self"] } },
+		];
+		for (const routing of inputs) {
+			const args = { ...target, task: "read", routing };
+			assert.deepEqual(prepare(args), args);
+			assert.deepEqual(validateToolArguments(tool, { name, type: "toolCall", id: "call", arguments: args }), args);
+		}
+		for (const routing of [{ data: null }, { category: null }, { data: "public", safePublicContext: "true" }])
+			assert.throws(() => prepare({ ...target, task: "read", routing }), /routing/);
+	}
+});
+
+/** The harness normally calls execute directly; Pi prepares arguments before schema coercion. */
+function piArgs(s: ReturnType<typeof session>, name: string, args: unknown) {
+	const tool = s.tool(name) as Tool & { prepareArguments?(args: unknown): ToolCall["arguments"] };
+	assert.ok(tool.prepareArguments);
+	return validateToolArguments(tool, { name, type: "toolCall", id: "call", arguments: tool.prepareArguments(args) });
+}
+
+test("Pi optional null padding does not change the route or supply a public attestation", async () => {
+	configure("worker", defaults);
+	const s = session({ extraModels: MODELS });
+	await s.start();
+	for (const name of ["delegate", "delegation_resume", "delegation_fork"]) {
+		const target = name === "delegate" ? { agent: "role" } : { id: "source" };
+		const args = { ...target, task: "inspect" };
+		assert.equal(piArgs(s, name, { ...args, routing: undefined }).routing, undefined);
+		const routing = { ...request, safePublicContext: null, requirements: null, review: null };
+		assert.deepEqual(piArgs(s, name, { ...args, routing }).routing, request);
+		const requirements = { contextTokens: null, tools: ["read"], capabilities: null, input: null };
+		assert.deepEqual(piArgs(s, name, { ...args, routing: { ...routing, requirements } }).routing, {
+			...request,
+			requirements: { tools: ["read"] },
+		});
+		assert.throws(() => piArgs(s, name, { ...args, routing: { review: { authors: null } } }), /authors/);
+		assert.throws(() => piArgs(s, name, { ...args, routing: { typo: null } }), /unknown fields/);
+	}
+});
+
+test("Pi preserves top-level null until the target is known: legacy tools accept it, routed tools never default it", async () => {
+	configure("worker", defaults);
+	writeAgent("legacy", agentFile({}));
+	const s = session({ extraModels: MODELS });
+	await s.start();
+	const call = (name: string, target: Record<string, string>) =>
+		s.toolCall(name, piArgs(s, name, { ...target, task: "inspect", routing: null }));
+	await assert.rejects(call("delegate", { agent: "role" }), /routing request must be an object/);
+	const first = await routed(s);
+	sessionFile(first.id, first.routing);
+	const legacy = await call("delegate", { agent: "legacy" });
+	const { id } = legacy.structuredContent as { id: string };
+	writeFileSync(join(sessionDir, `2026_${id}.jsonl`), JSON.stringify({ type: "session", version: 3, id, cwd: root }));
+	s.tmux.windows.clear();
+	for (const name of ["delegation_fork", "delegation_resume"]) {
+		await assert.rejects(call(name, { id: first.id }), /routing request must be an object/);
+		await call(name, { id });
+	}
+	assert.equal(s.sendCalls.length, 4);
+});
+
+test("invalid routing leaves an exited pane intact for a corrected resume", async () => {
+	configure();
+	const s = session({ extraModels: MODELS });
+	const first = await routed(s);
+	sessionFile(first.id, first.routing);
+	s.tmux.exit(first.windowId);
+	await s.command("delegate-resume", `${first.id} --routing {"category":"standard"} check`);
+	assert.match(s.errors.at(-1) ?? "", /category and data required/);
+	const args = { id: first.id, task: "check", routing: { data: "private" } };
+	await assert.rejects(s.toolCall("delegation_resume", args), /category and data required/);
+	assert.deepEqual(s.tmux.killed, []);
+	assert.equal(s.tmux.opened.length, 1);
+	assert.equal(s.sendCalls.length, 1);
+	configure("worker", defaults);
+	await s.toolCall("delegation_resume", args);
+	assert.deepEqual(s.tmux.killed, [first.windowId]);
+	assert.equal(s.tmux.opened.length, 2);
+});
+
+test("defaulted launch and resume commands accept partial JSON, and only a bare launch --model bypasses routing", async () => {
+	configure("worker", defaults);
+	const s = session({ extraModels: MODELS });
+	await s.delegate(`role --model ${MODEL_D} inspect`);
+	assert.equal(s.tmux.opened[0].env[ROUTING_ENV], undefined);
+	await s.delegate(`role --model ${MODEL_D} --routing {} inspect`);
+	assert.match(s.errors.at(-1) ?? "", /no qualified route/);
+	await s.delegate('role --routing {"data":null} inspect');
+	assert.match(s.errors.at(-1) ?? "", /routing.data/);
+	await s.delegate('role --routing {"category":"bounded"} inspect');
+	const route = JSON.parse(s.tmux.opened[1].env[ROUTING_ENV]);
+	assert.deepEqual(route.request, { ...defaults, category: "bounded" });
+	sessionFile(route.launchId, route);
+	s.tmux.windows.clear();
+	await s.command("delegate-resume", `${route.launchId} --routing {"data":"private"} check`);
+	assert.deepEqual(JSON.parse(s.tmux.opened[2].env[ROUTING_ENV]).request, request);
+});
+
+test("the form and resume picker offer editable defaults without prefilling a public attestation", async () => {
+	configure("worker", defaults);
+	const pick = Promise.withResolvers<string>();
+	const form = session({
+		extraModels: MODELS,
+		ui: {
+			select: ["role — role", undefined, pick.promise],
+			editor: ["ui task", '{"data":"public","safePublicContext":true}', "follow up", "{}"],
+			input: [""],
+			custom: [{}],
+		},
+	});
+	await form.command("delegate");
+	assert.deepEqual(form.errors, []);
+	assert.equal(form.editors.at(-1)?.prefill, "{}");
+	assert.match(form.editors.at(-1)?.title ?? "", /standard.*unknown/);
+	const route = JSON.parse(form.tmux.opened[0].env[ROUTING_ENV]);
+	assert.deepEqual(route.request, { category: "standard", data: "public", safePublicContext: true });
+	sessionFile(route.launchId, route);
+	form.tmux.windows.clear();
+	await form.command("delegate-resume");
+	pick.resolve(form.selects.at(-1)!.options[0]);
+	await form.command("delegate-resume");
+	assert.deepEqual(form.errors, []);
+	assert.equal(form.editors.at(-1)?.prefill, "{}");
+	assert.deepEqual(JSON.parse(form.tmux.opened[1].env[ROUTING_ENV]).request, defaults);
+});
+
+test("defaults never supply review authors or bypass family exclusions", async () => {
+	configure("reviewer", defaults);
+	const branch: ProvenanceEntry[] = [
+		{
+			type: "message",
+			id: "lead",
+			parentId: null,
+			message: { role: "assistant", provider: "alpha", model: "route-a" },
+		},
+	];
+	const s = session({ extraModels: MODELS, branch });
+	await assert.rejects(s.toolCall("delegate", { agent: "role", task: "review" }), /known author sources/);
+	const review = { authors: ["self"] };
+	const started = await routed(s, { routing: { review } });
+	assert.deepEqual(started.routing.request, { ...defaults, review });
+	assert.deepEqual(started.routing.excludedFamilies, ["anthropic"]);
+	assert.equal(started.model, MODEL_B);
 });
 
 test("routed availability never treats an unattested CLI account as Pi quota, and reactive provider marks cannot be shadowed", async () => {

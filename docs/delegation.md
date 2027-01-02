@@ -33,9 +33,10 @@ model supports; a level the model does not support, whether from the agent's
 default or after changing the model, moves to the nearest supported one and says so), Auto-exit, Working directory (your own, to change)
 and Worktree (a new branch name, empty for none). A worktree and a changed
 working directory exclude each other; the base, source and fallbacks stay
-command-only. For an agent with `routing_profile`, the form also asks for
-routing JSON; leaving its model or thinking choice blank uses the policy, not
-the parent's current values. The form starts the delegate through the same path as the
+command-only. With a `routing_profile`, leave the model blank to use the
+profile and edit its routing JSON (`{}` accepts [configured defaults](routing.md)).
+Choosing an unlocked model in the form bypasses routing. The form starts the
+delegate through the same path as the
 command, in the background, with the same start message. The label and
 directory are checked as `--label` and `--cwd` are, before anything is sent
 or opened.
@@ -322,19 +323,20 @@ The model gets six tools. They share the command's launch path and the
 session's delegation records. In a delegate they are active only for an
 opted-in coordinator below `maxDepth`; admission also checks every launch/resume.
 
-`delegate`, `delegation_close` and `delegation_resume` are always declared. The
-other three are deferred, so a session with active `codemode` calls any of them
+`delegate` and `delegation_close` are always declared. Status, resume, fork
+and cleanup are deferred, so a session with active `codemode` calls any of them
 from a script by name without paying for its declaration in every request.
 `tool_search` can load them too, but loading a tool changes the declared tools
 mid-session, which costs the prompt cache unless Pi adds tools to the model's
-conversation in place. So with only `tool_search` the three stay undeclared
+conversation in place. So with only `tool_search` the four stay undeclared
 just on such a model: one whose compat flags in Pi's catalog include
 `supportsMidConvoSystemMessages` and, for its API,
 `supportsMidConvoToolChanges` (Anthropic), `supportsAdditionalTools` or
 `supportsToolSearch` (OpenAI Responses) or `supportsMidConvoToolAdditions`
 (OpenAI completions). On any other model, and without either discovery tool,
-all three are declared when the session starts. Switching to a model that
-resends its tools declares them; a model switch loses the cache anyway.
+all four are declared when the session starts. Restoring a coordinator’s grant
+reapplies these rules on its next turn. Switching to a model that resends its
+tools declares them; a model switch loses the cache anyway.
 
 | Tool | Parameters | What it does |
 | --- | --- | --- |
@@ -360,16 +362,17 @@ level a line does not name is this session's.
 The model picks an agent from these lines without reading files. The line
 leaves out the agent's tools, so its `description` says what it can do (for
 example read-only, edits files, or uses the web); Pi still gives the delegate
-only the tools its file selects. For a
-routed role, selection comes from its routing profile and request metadata,
-not the legacy model/fallback defaults. The description also tells the model
-to turn `auto_exit` off when it means to keep
-talking to the delegate by mail after its result. It says a task must stand
-alone, that results arrive automatically, and that the parent should keep
-working or end its turn rather than poll or send a blocking mail request
-merely to wait; a substantive follow-up remains fine. The description is
-rebuilt at session start and before each new run when the exposed roster
-changes, so an edit, addition or removal shows up in the run being prepared,
+only the tools its file selects. For [routed roles](routing.md), the roster
+lists shared requirements once, marking exceptions and required review authors
+on the relevant lines. The profile selects the model and thinking level.
+Set `auto_exit: false` to keep talking to a delegate after its result.
+
+The description asks for a self-contained task and says when to use mail,
+status, resume or fork. After a successful launch, resume or fork, the receipt
+tells the parent to end its turn if it needs to wait. The result starts a new
+turn automatically. Codemode gets the same reminder in the structured result’s
+`delivery` field. The description is rebuilt at session start and before each
+new run when the exposed roster changes, so an edit, addition or removal shows up in the run being prepared,
 including a run woken by an idle delegate result. Unchanged metadata is not
 re-registered. The description built while extensions load lists only the
 global agents, since the project's trust is known only once the session

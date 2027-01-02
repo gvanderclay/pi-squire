@@ -8,10 +8,10 @@ const Category = Type.Union([
 	Type.Literal("deep"),
 ]);
 const Data = Type.Union([Type.Literal("private"), Type.Literal("public"), Type.Literal("unknown")]);
-export const RoutingRequestSchema = Type.Object(
+const RoutingFields = { category: Type.Optional(Category), data: Type.Optional(Data) };
+const RoutingRequest = Type.Object(
 	{
-		category: Category,
-		data: Data,
+		...RoutingFields,
 		safePublicContext: Type.Optional(
 			Type.Boolean({
 				description:
@@ -43,19 +43,18 @@ export const RoutingRequestSchema = Type.Object(
 			),
 		),
 	},
-	{
-		additionalProperties: false,
-		description: "Required for an agent with a routing profile; others reject routing metadata.",
-	},
+	{ additionalProperties: false },
 );
-/**
- * The routing parameter of delegation_resume and delegation_fork, declared beside
- * `delegate`: it types the required fields and points at delegate's full schema,
- * which `parseRoutingRequest` still enforces, instead of repeating it.
- */
-export const RoutingFollowUpSchema = Type.Object(
-	{ category: Category, data: Data },
-	{ additionalProperties: true, description: "Required for a routed agent; other fields as in delegate's routing." },
+// Pi drops optional nulls unless the schema admits them. Only dispatch knows the target role.
+export const RoutingRequestSchema = Type.Union([RoutingRequest, Type.Null()], {
+	description: "Routed agents only. Supply category and data unless the profile defaults them.",
+});
+/** Follow-ups use delegate's full validator without repeating the full schema. */
+export const RoutingFollowUpSchema = Type.Union(
+	[Type.Object(RoutingFields, { additionalProperties: true }), Type.Null()],
+	{
+		description: "As in delegate. Supply fresh review authors or public attestation when needed.",
+	},
 );
 export const RoutingRecordSchema = Type.Record(Type.String(), Type.Unknown());
 

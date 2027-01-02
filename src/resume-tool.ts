@@ -2,12 +2,14 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type TObject, Type } from "typebox";
 import { THINKING_LEVELS } from "./agents.ts";
 import { checkToolsReached } from "./delegate-check.ts";
+import { RESULT_DELIVERY } from "./delegate-composition.ts";
 import { CheckCommandsSchema, parseChecks } from "./delegate-request.ts";
 import { openedIn } from "./location.ts";
 import type { Resumed, ResumeRequest } from "./resume.ts";
+import { prepareRoutingArguments, type RoutingTool } from "./routing-input.ts";
 import { RoutingFollowUpSchema } from "./routing-schema.ts";
-import type { RoutingRequest } from "./routing-types.ts";
-import { type ToolDef, toolResult } from "./tracking.ts";
+import type { RoutingInput } from "./routing-types.ts";
+import { toolResult } from "./tracking.ts";
 
 /** The tool's result: the `delegate` tool's plus the delegation it resumed. */
 function resultSchema(delegateSchema: TObject): TObject {
@@ -23,12 +25,13 @@ export function resumeTool(
 	includeRouting: boolean,
 	resume: (request: ResumeRequest, ctx: ExtensionContext, signal?: AbortSignal) => Promise<Resumed>,
 	startedLine: (resumed: Resumed) => string,
-): ToolDef {
+): RoutingTool & { exposure: "deferred" } {
 	return {
 		name: "delegation_resume",
 		label: "Resume delegation",
-		description:
-			"Continue an exited direct child's session with a follow-up task. Mail a running child. Use delegate for unrelated work or tool search for delegation_fork to copy context.",
+		exposure: "deferred",
+		description: "Continue an exited direct child's session with a follow-up task. Pass check again if needed.",
+		prepareArguments: prepareRoutingArguments,
 		reachesTools: checkToolsReached,
 		parameters: Type.Object({
 			id: Type.String({ description: "Newest delegation id of the child." }),
@@ -49,7 +52,7 @@ export function resumeTool(
 			params: {
 				id: string;
 				task: string;
-				routing?: RoutingRequest;
+				routing?: RoutingInput | null;
 				model?: string | null;
 				thinking?: string | null;
 				auto_exit?: boolean | null;
@@ -63,8 +66,8 @@ export function resumeTool(
 			const { fallbackNote, location: _location, ...details } = resumed;
 			ctx.ui.notify(startedLine(resumed), "info");
 			return toolResult(
-				`Resumed delegation ${resumed.resumedFrom} as ${resumed.id}: ${resumed.agent} (${resumed.model}, thinking ${resumed.thinking}) in ${openedIn(resumed)}. It runs in the background, and its result arrives as a message that starts your next turn on its own; delegation_close ends it.${fallbackNote === "" ? "" : ` ${fallbackNote}`}${resumed.notices.map((line) => ` ${line}`).join("")}`,
-				{ outcome: "started", ...details },
+				`Resumed delegation ${resumed.resumedFrom} as ${resumed.id}: ${resumed.agent} (${resumed.model}, thinking ${resumed.thinking}) in ${openedIn(resumed)}. ${RESULT_DELIVERY}${fallbackNote === "" ? "" : ` ${fallbackNote}`}${resumed.notices.map((line) => ` ${line}`).join("")}`,
+				{ outcome: "started", delivery: RESULT_DELIVERY, ...details },
 			);
 		},
 	};
@@ -72,7 +75,7 @@ export function resumeTool(
 
 /** The request a tool call makes; some models fill every optional field with null or the string "null", and both mean unset. */
 function requestFrom(params: {
-	routing?: RoutingRequest;
+	routing?: RoutingInput | null;
 	id: string;
 	task: string;
 	model?: string | null;

@@ -51,19 +51,16 @@ function corrupt(session: Session): void {
 const section = async (session: Session): Promise<string> =>
 	(await session.prepare()).systemPromptOptions.sections.squire_delegate_task;
 
-test("default-depth leaf preserves exact launch and takeover wording even with a nesting opt-in", async () => {
+test("default-depth leaf keeps reporting rules out of the task even with a nesting opt-in", async () => {
 	// Missing maxDepth means 1, so the opted-in coordinator is effectively a leaf.
 	const { parent, child } = await coordinator();
 	const guidance = await section(child);
-	assert.match(guidance, /Your final message reaches the session that started you automatically and is all it sees/);
+	assert.match(guidance, /Your final reply goes back automatically/);
 	assert.doesNotMatch(guidance, /children finish|intermediate runs/);
 	const argv = parent.tmux.opened[0].argv;
 	const launchPrompt = readFileSync(argv[argv.indexOf("--append-system-prompt") + 1], "utf8");
-	assert.ok(!launchPrompt.includes("Your task arrives"), "the parent paragraph is per-run only");
-	assert.equal(
-		child.userMessages[0].text,
-		`[delegate] Your task, from the session that started you (${parent.parent}). Your final message this turn goes back to it automatically.\n\ncoordinate`,
-	);
+	assert.ok(!launchPrompt.includes("Only parent"), "the parent paragraph is per-run only");
+	assert.equal(child.userMessages[0].text, `[delegate] Task from parent ${parent.parent}:\n\ncoordinate`);
 });
 
 test("leaf with no grant uses leaf wording below the depth limit", async () => {
@@ -75,31 +72,29 @@ test("leaf with no grant uses leaf wording below the depth limit", async () => {
 	await child.start();
 	scan(child);
 	assert.doesNotMatch(await section(child), /children finish|intermediate runs/);
-	assert.match(child.userMessages[0].text, /Your final message this turn goes back to it automatically/);
-	assert.doesNotMatch(child.userMessages[0].text, /child tasks/);
+	assert.equal(child.userMessages[0].text, `[delegate] Task from parent ${parent.parent}:\n\nwork`);
 });
 
-test("coordinator guidance and takeover share the current grant and grammatical final-report wording", async () => {
+test("coordinator guidance follows grant edits without freezing reporting rules in task history", async () => {
 	settings(2);
 	const { parent, child } = await coordinator();
 	const guidance = await section(child);
-	assert.match(
-		guidance,
-		/children finish.*intermediate runs send no task report\. Message .* before your final task report/,
-	);
-	assert.doesNotMatch(guidance, /report\. message|before then/);
-	assert.match(child.userMessages[0].text, /after your child tasks finish and you process their outcomes/);
+	assert.match(guidance, /children finish.*intermediate runs send no task report/);
+	assert.match(guidance, /only if blocked/);
+	assert.equal(child.userMessages[0].text, `[delegate] Task from parent ${parent.parent}:\n\ncoordinate`);
 	writeAgent("coordinator", agentFile({}));
 	assert.doesNotMatch(await section(child), /children finish|intermediate runs/);
 	request(parent, child.parent, "new leaf task");
 	scan(child);
-	assert.match(child.userMessages.at(-1)?.text ?? "", /Your final message this turn goes back to it automatically/);
-	assert.doesNotMatch(child.userMessages.at(-1)?.text ?? "", /child tasks/);
+	assert.equal(child.userMessages.at(-1)?.text, `[delegate] Task from parent ${parent.parent}:\n\nnew leaf task`);
 	writeAgent("coordinator", agentFile({ allow_nested_delegation: "[worker]" }));
 	assert.match(await section(child), /intermediate runs send no task report/);
 	request(parent, child.parent, "new coordinator task");
 	scan(child);
-	assert.match(child.userMessages.at(-1)?.text ?? "", /after your child tasks finish/);
+	assert.equal(
+		child.userMessages.at(-1)?.text,
+		`[delegate] Task from parent ${parent.parent}:\n\nnew coordinator task`,
+	);
 });
 
 test("corrupt root and coordinator facts refuse inherited, cwd and managed launches before effects", async () => {
@@ -205,8 +200,7 @@ test("invalid maxDepth cannot leave a taken-over task seen but unprompted; admis
 	await assert.rejects(child.start(), /invalid maxDepth/);
 	scan(child);
 	assert.equal(child.userMessages.length, 1, "role lookup failure still prompts the owned task");
-	assert.match(child.userMessages[0].text, /Your final message this turn goes back to it automatically/);
-	assert.doesNotMatch(child.userMessages[0].text, /child tasks/);
+	assert.equal(child.userMessages[0].text, `[delegate] Task from parent ${parent.parent}:\n\ncoordinate`);
 	const path = join(agentDir, "squire", "task-replies", `${encodeURIComponent(child.parent)}.json`);
 	const state = JSON.parse(readFileSync(path, "utf8")) as { requests: { id: string; seen: boolean }[] };
 	assert.equal(state.requests.length, 1);

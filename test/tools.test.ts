@@ -105,16 +105,14 @@ Use a delegate for broad exploration, and read a file directly when you need to 
 - Evaluate the findings before relying on them.
 `;
 
-test("the delegate tool explains self-contained tasks, automatic results, and substantive follow-ups", async () => {
+test("the delegate tool explains self-contained tasks, when to check status and how to follow up", async () => {
 	writeAgent("scout", SCOUT);
 	const s = session();
 	const description = s.tool("delegate").description;
-	assert.match(description, /Fresh delegates have no parent conversation/);
-	assert.match(description, /normal Pi skills\/context files load unless disabled/);
-	assert.match(description, /Forks copy history/);
-	assert.doesNotMatch(description, /background terminal|sees only the task and its agent prompt/);
-	assert.match(description, /result arrives later as a message that starts your next turn/);
-	assert.match(description, /do not poll delegation_status\(\{ id\?, all\? \}\) or mail it just to wait/);
+	assert.match(description, /self-contained task.*no parent conversation/);
+	assert.match(description, /Keep working or end your turn/);
+	assert.match(description, /delegation_status for stuck work/);
+	assert.match(description, /mail while running, delegation_resume after exit, or delegation_fork to copy history/);
 });
 
 test("run preparation puts the exact prompt document in the owned section and nothing else", async () => {
@@ -311,10 +309,7 @@ test("inside a leaf delegate run preparation removes parent guidance and restore
 	await s.start();
 	const event = await s.prepare({ sections: { [PARENT_SECTION]: "keep" } });
 	assert.equal(event.systemPromptOptions.sections[PARENT_SECTION], undefined);
-	assert.match(
-		event.systemPromptOptions.sections.squire_delegate_task,
-		/Your final message reaches the session that started you automatically/,
-	);
+	assert.match(event.systemPromptOptions.sections.squire_delegate_task, /Your final reply goes back automatically/);
 	assert.doesNotMatch(event.systemPromptOptions.sections.squire_delegate_task, /children finish|intermediate runs/);
 	assert.ok(!s.pi.getActiveTools().includes("delegate"));
 });
@@ -975,10 +970,10 @@ test("the tools declare all four annotations", async () => {
 		idempotentHint: true,
 		openWorldHint: true,
 	});
-	for (const name of ["delegation_status", "delegation_cleanup"]) {
+	for (const name of ["delegation_status", "delegation_cleanup", "delegation_resume"]) {
 		assert.equal((s.tool(name) as { exposure?: string }).exposure, "deferred", name);
 	}
-	for (const name of ["delegate", "delegation_close", "delegation_resume"]) {
+	for (const name of ["delegate", "delegation_close"]) {
 		assert.equal((s.tool(name) as { exposure?: string }).exposure, undefined, name);
 	}
 });
@@ -1007,12 +1002,12 @@ const TOOL_ADDITION_MODELS: { provider: string; id: string; api: string; compat:
 	{ provider: "resend", id: "no-system", api: "anthropic-messages", compat: { supportsMidConvoToolChanges: true } },
 ];
 
-const DEFERRED = ["delegation_status", "delegation_fork", "delegation_cleanup"];
+const DEFERRED = ["delegation_status", "delegation_fork", "delegation_cleanup", "delegation_resume"];
 
 test("deferred delegation tools stay declared unless codemode or a cache-keeping tool_search can reach them", async () => {
 	const parent = (reach: readonly string[], parentModel?: string) =>
 		session({
-			activeTools: ["read", "bash", ...reach, "delegate", "delegation_close", "delegation_resume"],
+			activeTools: ["read", "bash", ...reach, "delegate", "delegation_close"],
 			extraModels: TOOL_ADDITION_MODELS,
 			parentModel,
 		});
@@ -1038,9 +1033,39 @@ test("deferred delegation tools stay declared unless codemode or a cache-keeping
 	}
 });
 
+test("restoring a coordinator grant makes every delegation tool reachable without a model switch", async () => {
+	mkdirSync(join(agentDir, "squire"), { recursive: true });
+	writeFileSync(join(agentDir, "squire", "settings.json"), JSON.stringify({ maxDepth: 2 }));
+	const grant = agentFile({ allow_nested_delegation: "[scout]", tools: "read" });
+	writeAgent("scout", SCOUT);
+	writeAgent("coordinator", grant);
+	const parent = session();
+	await parent.start();
+	for (const discovery of [[], ["codemode"], ["tool_search"]]) {
+		const launched = await parent.toolCall("delegate", { agent: "coordinator", task: "coordinate" });
+		const child = session({
+			parent: (launched.structuredContent as { id: string }).id,
+			activeTools: ["read", ...discovery, "delegate", "delegation_close"],
+			extraModels: TOOL_ADDITION_MODELS,
+			parentModel: "inline/anthropic",
+		});
+		await child.start();
+		const initial = child.pi.getActiveTools().sort();
+		for (const name of DEFERRED) assert.equal(initial.includes(name), discovery.length === 0);
+		writeAgent("coordinator", agentFile({ tools: "read" }));
+		await child.prepare();
+		assert.deepEqual(child.pi.getActiveTools(), ["read", ...discovery]);
+		writeAgent("coordinator", grant);
+		await child.prepare();
+		assert.deepEqual(child.pi.getActiveTools().sort(), initial);
+		await child.shutdown();
+	}
+	await parent.shutdown();
+});
+
 test("switching to a model that resends tools declares the deferred delegation tools for tool_search", async () => {
 	const s = session({
-		activeTools: ["read", "bash", "tool_search", "delegate", "delegation_close", "delegation_resume"],
+		activeTools: ["read", "bash", "tool_search", "delegate", "delegation_close"],
 		extraModels: TOOL_ADDITION_MODELS,
 		parentModel: "inline/anthropic",
 	});

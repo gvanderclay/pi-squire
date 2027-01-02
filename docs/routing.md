@@ -43,6 +43,7 @@ integer `priority`:
   "profiles": {
     "worker": {
       "pool": "general",
+      "defaults": { "category": "standard", "data": "unknown" },
       "routes": {
         "standard": {
           "minQuality": 2,
@@ -65,22 +66,38 @@ missing model metadata and malformed candidates fail closed. Virtual/opaque
 models are not route candidates. The legacy agent `fallback` list does not
 widen a routed profile.
 
+`defaults` is optional and applies only to that profile. It requires a `standard`
+route and exactly the pair shown above. Remove `defaults` to require callers to
+supply both `category` and `data`. A profile cannot default to public data,
+attest public safety, name authors or set other request fields.
+
 ### Request metadata and selection
 
 `delegate`, `delegation_resume` and `delegation_fork` accept an optional
 `routing` object while the current roster contains an opted-in role. A legacy-only
 roster keeps the compact legacy tool schema; startup and each run refresh the
 routing schema from the roster. Command users pass the same object as
-`--routing "<JSON>"`. When the interactive form selects a bound role and leaves
-the model to the policy, it asks for this JSON. A model the user names in
-`/delegate` (`--model`) or the form, with no `--routing`, launches the bound role
-outside its routing profile, like a legacy agent with an explicit model: no
-route, candidate check, data or review constraint, or fallbacks, and a notice
-says so. Adding `--routing` keeps the model a policy candidate. The `delegate`
-tool always routes a bound role, because there a model, not the user, chooses.
-Resume and fork of such a delegation still need routing metadata. A bound call must provide `category` (`narrow`, `bounded`,
-`standard` or `deep`) and `data` (`private`, `public` or `unknown`). For
-example, these are illustrative request objects:
+`--routing "<JSON>"`.
+
+A routed call needs `category` (`narrow`, `bounded`, `standard` or `deep`) and
+`data` (`private`, `public` or `unknown`). With the example profile, omit
+`routing` or send `{}` for `standard` and `unknown`. Override either field or
+both: `{ "category": "bounded" }` requests a bounded route with unknown data
+if the profile also defines that route. Squire records the effective request.
+On a routed call, `null` for `routing`, `category` or `data` fails rather than
+taking a default. In tool calls, Pi models may pad other optional fields with
+`null`; Squire treats those as omitted, as it does `routing: null` for an
+unrouted role. This never supplies an attestation or required review authors.
+
+The launch form and resume picker offer editable routing JSON for routed calls.
+With defaults they start at `{}` and show the defaults in the title. A model
+the user names in `/delegate` (`--model`) or the launch form, with no `--routing`,
+launches the bound role **outside its routing profile**, even with defaults:
+no route, candidate check, data or review constraint, or fallbacks, and a notice
+says so. Adding `--routing` (even `--routing {}`) keeps the model subject to
+policy. The `delegate` tool always routes a bound role, as do resume and fork.
+
+Examples of explicit requests:
 
 ```json
 { "category": "standard", "data": "private" }
@@ -138,10 +155,11 @@ unrestricted legacy fallback or parent model. If no fallback remains, a
 [short rate-limit reset](results-and-recovery.md#usage-limits) can allow one
 continuation on the same model per launch. This does not relax a model pin.
 
-Resume and fork require fresh routing metadata for a bound role, in the same
-shape as `delegate`'s; their tool schemas declare only `category` and `data`
-and point at `delegate`'s for the other fields. A previous
-public-context attestation is never prefilled. They inspect the actual source
+Resume and fork resolve a fresh request against the current policy, using the
+same defaults and validation as `delegate`. Their tool schemas declare only
+`category` and `data` and point at `delegate`'s for the other fields. No
+category, data, attestation or authors carry over from a prior request. They
+inspect the actual source
 session file, even when an older delegation id names a session that was later
 resumed. Any persisted routed history keeps the role's profile binding; removing
 or changing it refuses rather than inheriting an older attempt's runtime state.

@@ -43,3 +43,9 @@ say what changes for someone using pi-squire.
 - The hook examples in `README.md` are the hook contract:
   `test/hooks.test.ts` runs them. Changing one changes the contract that
   other extensions rely on, so say so in the pull request.
+
+## Releases
+
+From up-to-date `main`, run `pnpm release patch` (or `minor`, `major`). The
+release pull request auto-merges after CI passes. Use the GitHub Actions
+`Release` run as the final status; no separate npm lookup is needed.

@@ -5,7 +5,7 @@ import { after, beforeEach, test } from "node:test";
 import { ROUTING_ATTEMPT } from "../src/routing-provenance.ts";
 import type { RoutingRecord, RoutingRequest } from "../src/routing-types.ts";
 import { agentDir, agentFile, cleanup, resetRoot, root, session, sessionDir, writeAgent } from "./harness.ts";
-import { frozenRoute, MODEL_A, MODEL_B, MODELS, policy } from "./routing-fixtures.ts";
+import { frozenRoute, MODEL_A, MODEL_B, MODEL_D, MODELS, policy } from "./routing-fixtures.ts";
 
 const publicRequest: RoutingRequest = { category: "bounded", data: "public", safePublicContext: true };
 const privateRequest: RoutingRequest = { category: "bounded", data: "private" };
@@ -55,6 +55,44 @@ async function resumeSource(d: Awaited<ReturnType<typeof source>>, routing: Rout
 	appendAttempt(d.path, resumed.routing, d.leaf);
 	return resumed;
 }
+
+test("resume and fork use current defaults, never a previous public attestation", async () => {
+	const { s, first } = await source();
+	assert.equal(first.model, MODEL_D);
+	s.tmux.windows.clear();
+	const p = policy();
+	const defaults = { category: "standard", data: "unknown" } as const;
+	p.profiles.worker.defaults = defaults;
+	const path = join(agentDir, "squire", "routing.json");
+	const followUp = { id: first.id, task: "next" };
+	for (const name of ["delegation_fork", "delegation_resume"]) {
+		writeFileSync(path, JSON.stringify(policy()));
+		await assert.rejects(s.toolCall(name, followUp), /category and data required/);
+		writeFileSync(path, JSON.stringify(p));
+		await assert.rejects(s.toolCall(name, { ...followUp, routing: { data: null } }), /routing.data/);
+		await assert.rejects(s.toolCall(name, { ...followUp, model: MODEL_D }), /no qualified route/);
+		const next = (await s.toolCall(name, followUp)).structuredContent as Started;
+		assert.deepEqual(next.routing.request, defaults);
+		assert.notEqual(next.model, MODEL_D);
+	}
+	assert.equal(s.sendCalls.length, 3);
+});
+
+test("partial public follow-up requests still require public ancestry before mail or open", async () => {
+	const p = policy();
+	p.profiles.worker.defaults = { category: "standard", data: "unknown" };
+	writeFileSync(join(agentDir, "squire", "routing.json"), JSON.stringify(p));
+	const { s, first } = await source(privateRequest);
+	s.tmux.windows.clear();
+	for (const name of ["delegation_fork", "delegation_resume"]) {
+		await assert.rejects(
+			s.toolCall(name, { id: first.id, task: "next", routing: { data: "public", safePublicContext: true } }),
+			/inherited session context/,
+		);
+	}
+	assert.equal(s.sendCalls.length, 1);
+	assert.equal(s.tmux.opened.length, 1);
+});
 
 test("public A -> private resume B -> public fork A refuses against the actual shared source before mail/open", async () => {
 	const d = await source();

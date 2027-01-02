@@ -12,6 +12,9 @@ export type RoutingRequest = {
 	requirements?: { contextTokens?: number; input?: ("text" | "image")[]; tools?: string[]; capabilities?: string[] };
 	review?: { authors: string[] };
 };
+/** Caller input may omit fields; only a complete RoutingRequest can be dispatched or restored. */
+export type RoutingInput = Partial<RoutingRequest>;
+export type RoutingDefaults = { category: "standard"; data: "unknown" };
 export type ModelPolicy = { family: string; data: "any" | "public-only"; capabilities?: string[] };
 export type RouteCandidate = { model: string; thinking: Thinking; quality: number; priority?: number };
 export type RoutingPolicy = {
@@ -21,6 +24,7 @@ export type RoutingPolicy = {
 		string,
 		{
 			pool: string;
+			defaults?: RoutingDefaults;
 			independentReview?: boolean;
 			routes: Partial<Record<Category, { minQuality: number; candidates: RouteCandidate[] }>>;
 		}

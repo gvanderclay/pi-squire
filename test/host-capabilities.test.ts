@@ -312,14 +312,13 @@ test("recorded gone/close outcomes use the current host after reopening a termin
 	}
 });
 
-test("fresh delegation guidance distinguishes resources and fork history without assuming a terminal", async () => {
+test("fresh delegation guidance distinguishes fresh and fork history without assuming a terminal", async () => {
 	writeAgent("scout", agentFile({}));
 	const s = session();
 	await s.start();
 	const text = s.tool("delegate").description;
 	assert.match(text, /no parent conversation/);
-	assert.match(text, /normal Pi skills\/context files load unless disabled/);
-	assert.match(text, /Forks copy history/);
+	assert.match(text, /delegation_fork to copy history/);
 	assert.doesNotMatch(text, /background terminal|sees only the task/);
 	await s.shutdown();
 });

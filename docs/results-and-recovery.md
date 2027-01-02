@@ -546,7 +546,7 @@ If the launch or resume named [`check`](delegation.md#delegate-checks), Squire
 runs the approved commands in order after claiming the child's reply and
 before delivering it. It runs them only when that reply's status is `done`: a
 `failed` or `stopped` reply means the child did not finish the task, so a pass
-could mislead, and Squire delivers it as if the delegation named no check. It
+could mislead. Squire reports that verification is outstanding instead. It
 uses `/bin/sh -c` in the approved directory, with the parent's environment
 plus `CI=1` and `FORCE_COLOR=0`, and with no stdin. It stops at the first
 failure or error and allows five minutes per command.
@@ -557,7 +557,10 @@ section. A failure gives the exit code or signal and, when available, up to
 timeout is reported alongside the child's answer rather than replacing it.
 The result details also carry `check.status`, `check.runs` (command, cwd,
 exit code, signal and elapsed milliseconds), and a tail when available.
-The child's own result status is unchanged.
+If a check fails, Squire asks the parent to resolve the failure. If an
+approved check errors or never completes, the parent is asked to verify the
+work independently. The child's own result status is unchanged. On checked
+tasks, the `Delegate reply:` label separates its claims from Squire's result.
 
 A delegation already closed or recorded gone does not run checks, even if a
 reply later arrives. Closing during a check kills its process group and
@@ -644,12 +647,15 @@ An exited terminal delegate can continue its own session with a follow-up task:
 
 The model does the same with `delegation_resume` (`id` and `task`, optionally
 `model`, `thinking`, `routing`, `auto_exit` and `check`), which returns the `delegate` tool's result
-plus `resumedFrom`. The command completes the ids that can still be resumed.
+plus `resumedFrom`. Like fork, resume is [deferred where discoverable](delegation.md#tools).
+The command completes the ids that can still be resumed.
 
 `/delegate-resume` with no arguments opens a picker instead: the delegations
 that pass every check below (newest first, from one look at tmux), then the
 multi-line editor for the follow-up. When the selected role is bound to a
-routing profile, it also asks for fresh routing JSON. The checks change nothing: it refuses as the
+routing profile, it asks for fresh routing JSON. Accept `{}` to use
+[configured defaults](routing.md); supply review authors when required.
+The checks change nothing: it refuses as the
 command does when tmux is older than 3.2 or `windowPlacement` is invalid, and leaves out a
 delegation whose recorded thinking level is invalid or whose model and fallbacks cannot be used
 (credentials, usage limits). An exited window is left for the resume to close, and trust is
@@ -688,13 +694,16 @@ and it resumes as the command does.
 - It is refused, before anything is sent or opened, unless: the delegation is a
   started one (not a workspace attempt); it is not `running` (mail a running
   delegate instead) and tmux can be asked; no window with its id and name still
-  runs a program (an exited one is killed first; a window that merely shares the
-  name is ignored); its session file is found and the working directory in the
+  runs a program (a window that merely shares the name is ignored); its session file is found and the working directory in the
   file's header still exists; its agent is still in the roster and not disabled
   (a disabled agent's refusal names its file and the reason); and no other
   resume of it is under way. A delegate whose window was killed mid-turn can be
   resumed after a completed close; an unresolved active subtree close refuses
   resume until positively resolved by an explicit retry.
+- An exited terminal pane stays open while Squire checks the resume request,
+  chooses a model and decides trust. Before opening the new window, Squire
+  checks that the old pane is still exited and closes it. A rejected routing
+  request leaves the pane intact.
 - A removed working directory, a removed managed worktree included, makes a
   delegation not resumable: Pi runs a reopened session in its stored directory.
   The window opens in that directory, with project trust decided again for it as
@@ -707,9 +716,11 @@ and it resumes as the command does.
   level the delegate last ran on: the last thinking-level change on its
   session's active branch (Pi records one at start, one per change, and one
   when a model change clamps the level), or the delegation's recorded level
-  when the session has none. For a routed role, supply fresh `routing` metadata;
-  blank model/thinking choices use the policy rather than the last served model
-  or effort. `auto_exit` defaults to the delegation's own. A
+  when the session has none. A routed resume uses the current [routing
+  profile](routing.md#request-metadata-and-selection). Omit `routing` or pass
+  `{}` if its defaults suffice; supply fresh review authors or public attestation
+  when needed. Blank model/thinking choices use the policy rather than the
+  last served model or effort. `auto_exit` defaults to the delegation's own. A
   field the agent locks is the exception: for legacy agents it runs on the
   agent file's current `model` (then its fallbacks, even when the delegate had
   moved to a fallback) or `thinking`; for a routed role, a locked model still
@@ -735,7 +746,8 @@ every request's tool list: call it from a codemode script, or find it with
 ([which](delegation.md#tools)). Otherwise pi-squire declares the fork itself
 when the session starts, or when the parent switches to such a model; turning
 codemode off later leaves the fork undeclared.
-`delegation_resume` stays declared either way. It runs
+
+The fork tool runs
 `pi --fork <child session file> --session-id <new id>` in a new tmux window.
 The source may still be running; its window, task and session file are untouched.
 Without `worktree`, both sessions share the working folder; the tool warns when

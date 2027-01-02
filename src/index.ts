@@ -77,6 +77,7 @@ import {
 	DELEGATION_TOOLS,
 	delegateVisible,
 	parentTrust,
+	RESULT_DELIVERY,
 	toolDescription,
 	toolSelection,
 	whereAgentsGo,
@@ -114,9 +115,9 @@ import { createResults, delegateName, isStarted, type WorkspaceAttempt } from ".
 import { createResume, resumableIds, startedLine } from "./resume.ts";
 import { pickResume } from "./resume-picker.ts";
 import { createRoutingDispatch } from "./routing-dispatch.ts";
-import { promptRouting } from "./routing-input.ts";
+import { prepareRoutingArguments, promptRouting } from "./routing-input.ts";
 import { RoutingRequestSchema } from "./routing-schema.ts";
-import type { RoutingRecord, RoutingRequest } from "./routing-types.ts";
+import type { RoutingInput, RoutingRecord } from "./routing-types.ts";
 import { ownedAPI, SessionOwner } from "./session-owner.ts";
 import { bootstrapAgent } from "./starter-agent.ts";
 import { registerTaskReplies } from "./task-replies.ts";
@@ -201,7 +202,7 @@ function readParentPrompt(): { text?: string; error?: string } {
 }
 
 /**
- * Register `/delegate` and the three tools. The optional parameters are
+ * Register `/delegate` and its tools. The optional parameters are
  * test-only seams for the host, usage readers and live publication: Pi
  * passes only `pi`, so they are not part of the package's documented contract.
  */
@@ -247,7 +248,6 @@ export default function delegate(
 				return false;
 			}
 		},
-		(ctx) => coordinates(currentRoster(ctx)),
 		(ctx, ids) => {
 			owner.assert();
 			const own = identity.current();
@@ -374,13 +374,17 @@ export default function delegate(
 	 * gets none, since it may not control descendants, and a deferred one keeps
 	 * whatever `exposeDeferred` had to declare.
 	 */
-	function exposeDelegation(roster: Roster): void {
-		if (!identity.current()) return;
-		const enabled = coordinates(roster);
+	function exposeDelegation(roster: Roster, model: ExtensionContext["model"], refresh: boolean): boolean {
+		const child = identity.current();
+		const enabled = !child || coordinates(roster);
+		// Revocation removes all six tools. Restore discovery on re-grant, even without a model switch.
+		if (enabled && (refresh || (child && !pi.getActiveTools().includes("delegate")))) exposeDeferred(model);
+		if (!child) return false;
 		const kept = pi
 			.getActiveTools()
 			.filter((name) => !(enabled ? DECLARED_DELEGATION_TOOLS.has(name) : DELEGATION_TOOLS.has(name)));
 		pi.setActiveTools(enabled ? [...new Set([...kept, ...DECLARED_DELEGATION_TOOLS])] : kept);
+		return enabled;
 	}
 
 	/**
@@ -458,7 +462,7 @@ export default function delegate(
 		const defaultThinking = agent.thinking ?? parent.thinking;
 		const unlocked = withoutLocked(agent, request, { model: own[0], thinking: defaultThinking });
 		const thinking = unlocked.request.thinking ?? defaultThinking;
-		if (request.routing !== undefined && !agent.routingProfile)
+		if (request.routing != null && !agent.routingProfile)
 			throw new Error("routing metadata requires an agent with routing_profile");
 		const userModel = byUser && request.routing === undefined && unlocked.request.model !== undefined;
 		const chosen: Awaited<ReturnType<typeof chooseModel>> & { routing?: RoutingRecord; thinking?: string } =
@@ -878,7 +882,9 @@ export default function delegate(
 					try {
 						const record = viewResults.find(request.id);
 						const agent = currentRoster(context).agents.find((agent) => agent.name === record?.agent);
-						const routing = agent?.routingProfile ? await promptRouting(context, agent.name) : undefined;
+						const routing = agent?.routingProfile
+							? await promptRouting(context, agent.name, agent.routingProfile)
+							: undefined;
 						if (agent?.routingProfile && !routing) return;
 						context.ui.notify(startedLine(await resumer.resume({ ...request, routing }, context)), "info");
 					} catch (err) {
@@ -911,6 +917,7 @@ export default function delegate(
 		name: "delegate",
 		label: "Delegate",
 		description,
+		prepareArguments: prepareRoutingArguments,
 		reachesTools: checkToolsReached,
 		parameters: Type.Object({
 			agent: Type.String({ description: "Roster agent name." }),
@@ -954,7 +961,7 @@ export default function delegate(
 			params: {
 				agent: string;
 				task: string;
-				routing?: RoutingRequest;
+				routing?: RoutingInput | null;
 				model?: string | null;
 				thinking?: string | null;
 				label?: string | null;
@@ -998,9 +1005,10 @@ export default function delegate(
 			const launched = await launch(start, ctx, signal, toolCallId);
 			ctx.ui.notify(started(launched, start), "info");
 			return toolResult(
-				`Started delegation ${launched.id}: ${start.agent.name} (${start.model}, thinking ${start.thinking}) in ${openedIn(launched)}${placedIn(launched)}.${launched.workspace.mode === "managed" ? ` Branch ${launched.workspace.createdBranch} starts at ${launched.workspace.baseCommit}. ${dirtyNotice(launched.workspace.sourceDirty)}` : ""} It runs in the background, and its result arrives as a message that starts your next turn on its own; delegation_close ends it.${start.skipped.length > 0 ? ` ${fallbackNote(start)}` : ""}${start.notices.map((line) => ` ${line}`).join("")}`,
+				`Started delegation ${launched.id}: ${start.agent.name} (${start.model}, thinking ${start.thinking}) in ${openedIn(launched)}${placedIn(launched)}.${launched.workspace.mode === "managed" ? ` Branch ${launched.workspace.createdBranch} starts at ${launched.workspace.baseCommit}. ${dirtyNotice(launched.workspace.sourceDirty)}` : ""} ${RESULT_DELIVERY}${start.skipped.length > 0 ? ` ${fallbackNote(start)}` : ""}${start.notices.map((line) => ` ${line}`).join("")}`,
 				{
 					outcome: "started",
+					delivery: RESULT_DELIVERY,
 					...(start.routing ? { routing: start.routing } : {}),
 					id: launched.id,
 					agent: start.agent.name,
@@ -1039,13 +1047,11 @@ export default function delegate(
 		announce(roster, ctx);
 		registerDelegate(toolDescription(roster.agents, getAgentDir()));
 		registerRoutingTools(roster);
-		exposeDeferred(ctx.model);
-		exposeDelegation(roster);
+		exposeDelegation(roster, ctx.model, true);
 	});
 
 	pi.on("model_select", (event, ctx) => {
-		exposeDeferred(event.model);
-		exposeDelegation(currentRoster(ctx));
+		exposeDelegation(currentRoster(ctx), event.model, true);
 	});
 
 	// One roster/prompt snapshot prepares this run: refresh the description only when
@@ -1054,18 +1060,19 @@ export default function delegate(
 		latest = ctx;
 		const own = identity.current();
 		const roster = currentRoster(ctx);
-		if (own)
-			event.systemPromptOptions.sections.squire_delegate_task = `You are a delegate. ${parentTrust(own.parent, coordinates(roster))}`;
-		else delete event.systemPromptOptions.sections.squire_delegate_task;
 		registerRoutingTools(roster);
-		exposeDelegation(roster);
+		const coordinator = exposeDelegation(roster, ctx.model, false);
+		if (own) event.systemPromptOptions.sections.squire_delegate_task = parentTrust(own.parent, coordinator);
+		else delete event.systemPromptOptions.sections.squire_delegate_task;
 		announce(roster, ctx);
-		const description = toolDescription(roster.agents, getAgentDir());
 		const prompt = readParentPrompt();
 		const visible = delegateVisible(event.systemPromptOptions) && pi.getActiveTools().includes("delegate");
 		// Report a read failure even when guidance cannot be used, so it does not go unseen.
 		if (prompt.error !== undefined) ctx.ui.notify(`delegate: ${prompt.error}`, "warning");
-		if (visible && description !== registeredDescription) registerDelegate(description);
+		if (visible) {
+			const description = toolDescription(roster.agents, getAgentDir());
+			if (description !== registeredDescription) registerDelegate(description);
+		}
 		if (!visible || prompt.error !== undefined || prompt.text === undefined) {
 			delete event.systemPromptOptions.sections[PARENT_SECTION];
 			return;

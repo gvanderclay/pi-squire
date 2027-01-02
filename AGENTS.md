@@ -102,6 +102,8 @@ window: the `/delegate` command and the `delegate`, `delegation_status` and
   empty. Once that merges, `release.yml` sees an untagged version on `main`,
   checks, tags, publishes to npm by trusted publishing, and makes the GitHub
   release.
+- Use the GitHub Actions `Release` run as the final release status. Do not
+  query npm separately to verify publication.
 
 ## Rules
 

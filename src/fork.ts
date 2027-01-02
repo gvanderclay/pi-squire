@@ -2,6 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type TObject, Type } from "typebox";
 
 import { disabledProblem, THINKING_LEVELS } from "./agents.ts";
+import { RESULT_DELIVERY } from "./delegate-composition.ts";
 import { openedIn } from "./location.ts";
 import { fallbackNote } from "./model-choice.ts";
 import { dirtyNotice } from "./render.ts";
@@ -9,9 +10,10 @@ import { sessionIdOf } from "./result-sessions.ts";
 import { deriveState, isStarted, type StartedRecorded } from "./results.ts";
 import type { ResumeDeps, Resumed } from "./resume.ts";
 import { contextNotice, sessionFor, sessionModel, settleModel } from "./resume-checks.ts";
+import { prepareRoutingArguments, type RoutingTool } from "./routing-input.ts";
 import { RoutingFollowUpSchema } from "./routing-schema.ts";
-import type { RoutingRecord, RoutingRequest } from "./routing-types.ts";
-import { type ToolDef, toolResult } from "./tracking.ts";
+import type { RoutingInput, RoutingRecord } from "./routing-types.ts";
+import { toolResult } from "./tracking.ts";
 import { assertChildAuthority, recordedIdentity } from "./tree-view.ts";
 import { askWindowStates } from "./window-state.ts";
 
@@ -25,7 +27,7 @@ export type ForkSource = {
 };
 type Forked = Omit<Resumed, "resumedFrom" | "fallbackNote">;
 type ForkRequest = {
-	routing?: RoutingRequest;
+	routing?: RoutingInput | null;
 	id: string;
 	task: string;
 	model?: string | null;
@@ -106,7 +108,7 @@ function launchText(id: string, details: Forked, chosen: Awaited<ReturnType<Resu
 		workspace.mode === "managed"
 			? ` Branch ${workspace.createdBranch} starts at ${workspace.baseCommit}. ${dirtyNotice(workspace.sourceDirty)}`
 			: "";
-	return `Forked delegation ${id} as ${details.id} in ${openedIn(details, { session: false })} in ${details.cwd}.${managed} The original session is untouched. Its result arrives as a message that starts your next turn on its own; delegation_close ends it.${note ? ` ${note}` : ""}${details.notices.map((notice) => ` ${notice}`).join("")}`;
+	return `Forked delegation ${id} as ${details.id} in ${openedIn(details, { session: false })} in ${details.cwd}.${managed} ${RESULT_DELIVERY}${note ? ` ${note}` : ""}${details.notices.map((notice) => ` ${notice}`).join("")}`;
 }
 
 /** `location` words the text only; the structured result keeps the delegate schema. */
@@ -142,7 +144,7 @@ function forkParameters(includeRouting: boolean): TObject {
 }
 
 /** The fork tool is deferred: it starts undeclared and `tool_search` or activation declares it. */
-export type ForkTool = ToolDef & { exposure: "deferred" };
+export type ForkTool = RoutingTool & { exposure: "deferred" };
 
 export function forkTool(deps: ForkDeps, includeRouting = true): ForkTool {
 	return {
@@ -152,6 +154,7 @@ export function forkTool(deps: ForkDeps, includeRouting = true): ForkTool {
 		exposure: "deferred",
 		description:
 			"Start a new direct child from a copy of an existing child's session context, with a new task, session id and window. The original child is untouched and may still be running. Runs in its working folder, or a new managed worktree from that folder's checkout. Results arrive as messages like other delegations.",
+		prepareArguments: prepareRoutingArguments,
 		parameters: forkParameters(includeRouting),
 		outputSchema: Type.Object({ ...deps.delegateSchema.properties, forkedFrom: Type.String() }),
 		annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -170,16 +173,8 @@ export function forkTool(deps: ForkDeps, includeRouting = true): ForkTool {
 			if (disabled) throw new Error(disabled);
 			const agent = roster.agents.find((item) => item.name === record.agent);
 			if (!agent) throw new Error(`agent ${JSON.stringify(record.agent)} is no longer in the roster`);
-			const { thinking, chosen } = await settleModel(
-				deps,
-				{
-					record,
-					agent,
-					session,
-					request: { model: given(params.model), thinking: given(params.thinking), routing: params.routing },
-				},
-				ctx,
-			);
+			const request = { model: given(params.model), thinking: given(params.thinking), routing: params.routing };
+			const { thinking, chosen } = await settleModel(deps, { record, agent, session, request }, ctx);
 			const source = forkSource(record, session);
 			chosen.notices.push(...(await sharedFolderNotice(deps, record, given(params.worktree))));
 			const details = await deps.launch(
@@ -208,7 +203,12 @@ export function forkTool(deps: ForkDeps, includeRouting = true): ForkTool {
 			);
 			const line = launchText(record.id, details, chosen);
 			ctx.ui.notify(`delegate: ${line}`, "info");
-			return toolResult(line, { outcome: "started", ...withoutLocation(details), forkedFrom: record.id });
+			return toolResult(line, {
+				outcome: "started",
+				delivery: RESULT_DELIVERY,
+				...withoutLocation(details),
+				forkedFrom: record.id,
+			});
 		},
 	};
 }

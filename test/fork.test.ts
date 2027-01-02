@@ -46,7 +46,7 @@ ${JSON.stringify({ type: "thinking_level_change", id: "level", parentId: null, t
 ${JSON.stringify({ type: "message", id: "answer", parentId: "level", message: { role: "assistant", provider: "alpha", model: "deep-model", content: [{ type: "text", text: "built state" }] } })}
 `,
 	);
-	return { s, id, file };
+	return { s, id, file, started };
 }
 const fork = (s: ReturnType<typeof session>, id: string, more: Record<string, unknown> = {}) =>
 	s.toolCall("delegation_fork", { id, task: "new task from built state", ...more });
@@ -54,6 +54,18 @@ const fork = (s: ReturnType<typeof session>, id: string, more: Record<string, un
 function lastStart(s: ReturnType<typeof session>): Delegation {
 	return s.entries.findLast(({ data }) => typeof data.requestId === "string")!.data as Delegation;
 }
+
+test("codemode gets the wait instruction in each structured start receipt, not just the text", async () => {
+	const { s, id, started } = await source(root, { activeTools: ["read", "delegate", "delegation_close", "codemode"] });
+	s.tmux.windows.clear();
+	const forked = await fork(s, id);
+	const resumed = await s.toolCall("delegation_resume", { id, task: "again" });
+	for (const receipt of [started, forked, resumed]) {
+		const { delivery } = receipt.structuredContent as { delivery: string };
+		assert.match(delivery, /end your turn.*new turn automatically.*Do not poll delegation_status or mail/);
+		assert.ok(receipt.content[0].text.includes(delivery));
+	}
+});
 
 test("fork tool full admission keeps host refusal hints short", async () => {
 	const d = await source();
@@ -95,6 +107,7 @@ test("fork combines Pi flags, copies context to a new exact session id and leave
 	const notice = `shares a working folder with running delegation ${d.id}; pass worktree to isolate`;
 	assert.ok(detail.notices.includes(notice));
 	assert.ok(result.content[0].text.includes(notice));
+	assert.doesNotMatch(result.content[0].text, /next turn|delegation_close/);
 	assert.equal(d.s.tool("delegation_fork").annotations?.destructiveHint, true);
 	const window = d.s.tmux.opened[1];
 	assert.equal(window.cwd, realpathSync(cwd));
@@ -463,10 +476,9 @@ test("fork requires direct-parent authority, depth/grant admission and shared ca
 
 test("the deferred delegation tools stay deferred, unrouted and routed, and the rest stay direct", async () => {
 	const plain = session();
-	for (const name of ["delegation_status", "delegation_cleanup", "delegation_fork"])
+	for (const name of ["delegation_status", "delegation_cleanup", "delegation_fork", "delegation_resume"])
 		assert.equal(plain.tool(name).exposure, "deferred", name);
-	for (const name of ["delegate", "delegation_close", "delegation_resume"])
-		assert.equal(plain.tool(name).exposure, undefined, name);
+	for (const name of ["delegate", "delegation_close"]) assert.equal(plain.tool(name).exposure, undefined, name);
 	// A routing profile re-registers resume and fork with the routing parameter; the exposure must survive.
 	writeAgent("role", agentFile({ routing_profile: "worker", model: "alpha/fast-model" }));
 	const routed = session();
@@ -475,10 +487,9 @@ test("the deferred delegation tools stay deferred, unrouted and routed, and the 
 		JSON.stringify(routed.tool("delegation_fork").parameters).includes('"routing"'),
 		"the routed registration is in place",
 	);
-	for (const name of ["delegation_status", "delegation_cleanup", "delegation_fork"])
+	for (const name of ["delegation_status", "delegation_cleanup", "delegation_fork", "delegation_resume"])
 		assert.equal(routed.tool(name).exposure, "deferred", name);
-	for (const name of ["delegate", "delegation_close", "delegation_resume"])
-		assert.equal(routed.tool(name).exposure, undefined, name);
+	for (const name of ["delegate", "delegation_close"]) assert.equal(routed.tool(name).exposure, undefined, name);
 });
 
 test("delegation_fork is declared when neither tool_search nor codemode can reach a deferred tool", async () => {
@@ -494,6 +505,7 @@ test("delegation_fork is declared when neither tool_search nor codemode can reac
 	for (const reach of ["codemode", "tool_search"]) {
 		const s = session({ activeTools: ["read", "bash", reach, "delegation_resume"] });
 		await s.start();
+		assert.ok(s.pi.getActiveTools().includes("delegation_resume"), "preserve explicit activation");
 		// On a model that resends every tool, a tool_search load would cost the prompt cache.
 		for (const name of ["delegation_fork", "delegation_cleanup", "delegation_status"])
 			assert.equal(s.pi.getActiveTools().includes(name), reach === "tool_search", `${name}: ${reach}`);

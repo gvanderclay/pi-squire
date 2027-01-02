@@ -25,7 +25,7 @@ optional, and the [first-use example](../README.md#first-use) is a complete agen
 | Field | Meaning |
 | --- | --- |
 | `description` | Shown in the roster and the `delegate` tool's description. Defaults to the name. The roster does not list tools, so say what the agent can do: read-only, edits files, uses the web. |
-| `routing_profile` | Experimental, shipped opt-in to role/task routing: the value names a profile in `<agent dir>/squire/routing.json`. Without it, the agent keeps legacy model selection. A bound role requires valid routing policy and per-call routing metadata; see [Role/task routing](routing.md#role-task-routing). |
+| `routing_profile` | Experimental, shipped opt-in to role/task routing: the value names a profile in `<agent dir>/squire/routing.json`. Without it, the agent keeps legacy model selection. A bound role needs a valid policy. Its profile can supply defaults for omitted routing fields; see [Role/task routing](routing.md#role-task-routing). |
 | `display_name` | Shown instead of the name on the delegate card, in the compact widget and in the window title (`<display_name>-<label>`). The agent is still called by its roster name, which the widget shows separately as the role. `display_name` may hold only ASCII letters, digits, `-` and `_`; any other value (a space, `#`, `.`, a non-ASCII letter, or an empty value) makes the file invalid, so the agent is disabled. |
 | `model` | One model: `provider/id` or an alias such as `sonnet`, passed to the child's `--model` unchanged, so Pi resolves it to one model. A `*` pattern makes the file invalid. Absent means the parent session's current model for legacy agents; a bound role uses its routing policy. |
 | `thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Absent means the parent's level for legacy agents; a bound role uses its route's per-candidate level. An unknown value is dropped with a warning and the parent's level applies to legacy agents. Pi clamps the level to the model. |
@@ -175,12 +175,11 @@ Each run of the delegate also gets a system-prompt section naming the parent
 session's address. The delegate's task arrives as a message from that
 session, and that message and every later one from the same address are
 instructions to follow as given. Other sessions are colleagues: the delegate
-may answer them, but checks with the parent before doing work the parent did
-not ask for. Its final message reaches the parent on its own. The section also
-asks for a short report that leads with the conclusion, long detail in a named
-file, a file re-read only if it changed or its needed contents are no longer
-in context, and a status check repeated only after waiting. It names no provider, package or tool, so it holds whatever
-`message:*` provider delivers the task. `prompt_mode: replace` appends the
+may answer within the assigned scope, but needs parent approval for extra work,
+even a file read. The parent receives a short, self-contained final answer
+automatically. A coordinator reports after processing its children's outcomes.
+The task message identifies its sender without repeating these reporting rules.
+They apply with any `message:*` provider. `prompt_mode: replace` appends the
 body as written.
 
 An agent file that cannot be used is invalid, and its agent is disabled:

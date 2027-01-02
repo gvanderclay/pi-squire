@@ -1,8 +1,8 @@
 import { Type } from "typebox";
 import { isThinking, THINKING_LEVELS } from "./agents.ts";
 import type { ResumeRequest } from "./resume.ts";
-import { parseRoutingRequest } from "./routing-policy.ts";
-import type { RoutingRequest } from "./routing-types.ts";
+import { parseRoutingInput } from "./routing-policy.ts";
+import type { RoutingInput } from "./routing-types.ts";
 
 const CHECK_MAX = 5;
 const CHECK_PROBLEM = `check must be an array of 1 to ${CHECK_MAX} non-empty command strings without NUL bytes`;
@@ -58,7 +58,7 @@ export const RESUME_USAGE =
 
 export type Parsed = {
 	agent: string;
-	routing?: RoutingRequest;
+	routing?: RoutingInput | null;
 	model?: string;
 	thinking?: string;
 	label?: string;
@@ -130,11 +130,11 @@ function flagValue(
 	return { value, end: i + 1 };
 }
 
-function routingFlag(text: string, from: number): { routing: RoutingRequest; end: number } | { error: string } {
+function routingFlag(text: string, from: number): { routing: RoutingInput; end: number } | { error: string } {
 	const read = flagValue(text, from, "--routing");
 	if ("error" in read) return read;
 	try {
-		return { routing: parseRoutingRequest(JSON.parse(read.value)), end: read.end };
+		return { routing: parseRoutingInput(JSON.parse(read.value)), end: read.end };
 	} catch (error) {
 		return { error: `--routing: ${(error as Error).message}` };
 	}
@@ -174,7 +174,7 @@ function specialFlag(
 	flag: string,
 	text: string,
 	end: number,
-	target: { autoExit?: boolean; routing?: RoutingRequest },
+	target: Pick<Parsed, "autoExit" | "routing">,
 ): { end: number } | { error: string } | undefined {
 	if (autoExitFlag(flag)) {
 		target.autoExit = flag === "--auto-exit";

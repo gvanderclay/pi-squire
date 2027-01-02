@@ -23,7 +23,6 @@ class Answers {
 	readonly pi: ExtensionAPI;
 	readonly parent: () => string | undefined;
 	readonly canComplete: () => boolean;
-	readonly coordinates: (ctx: ExtensionContext) => boolean;
 	readonly terminal: (ctx: ExtensionContext, ids: readonly string[]) => void;
 	state: TaskState | undefined;
 	path: string | undefined;
@@ -38,13 +37,11 @@ class Answers {
 		pi: ExtensionAPI,
 		parent: () => string | undefined,
 		canComplete: () => boolean,
-		coordinates: (ctx: ExtensionContext) => boolean,
 		terminal: (ctx: ExtensionContext, ids: readonly string[]) => void,
 	) {
 		this.pi = pi;
 		this.parent = parent;
 		this.canComplete = canComplete;
-		this.coordinates = coordinates;
 		this.terminal = terminal;
 	}
 
@@ -146,18 +143,8 @@ class Answers {
 		)
 			return;
 		try {
-			// Role lookup can fail on invalid configuration. Wording must not
-			// claim a request without prompting it; launch admission stays strict.
-			let coordinates = false;
-			try {
-				coordinates = this.coordinates(this.current);
-			} catch {
-				/* Keep the original leaf wording. */
-			}
-			const ending: string = coordinates
-				? "Your final task report goes back to it automatically after your child tasks finish and you process their outcomes."
-				: "Your final message this turn goes back to it automatically.";
-			const text: string = `[delegate] Your task, from the session that started you (${owner}). ${ending}\n\n${String(envelope.body ?? "")}`;
+			// Keep the sender with the task in copied history. Reporting rules belong to the current run.
+			const text: string = `[delegate] Task from parent ${owner}:\n\n${String(envelope.body ?? "")}`;
 			const base: TaskState = this.state ?? { parent: owner, requests: [], outbox: [] };
 			if (base.requests.some((request) => request.id === envelope.id)) {
 				payload.handled = true;
@@ -226,14 +213,12 @@ export function registerTaskReplies(
 	pi: ExtensionAPI,
 	parent: string | (() => string | undefined) | undefined = undefined,
 	canComplete: () => boolean = () => true,
-	coordinates: (ctx: ExtensionContext) => boolean = () => false,
 	terminal: (ctx: ExtensionContext, ids: readonly string[]) => void = () => {},
 ): TaskReplies {
 	const answers: Answers = new Answers(
 		pi,
 		typeof parent === "function" ? parent : (): string | undefined => parent,
 		canComplete,
-		coordinates,
 		terminal,
 	);
 	pi.on("session_start", (_event, ctx) => answers.start(ctx));

@@ -2,7 +2,7 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { rateRetry, readMarks } from "./limits.ts";
 import { cwdLine, modelLabel } from "./render.ts";
-import { checkLines } from "./result-check.ts";
+import { checkLines, SKIPPED_CHECK } from "./result-check.ts";
 import { sessionIdOf } from "./result-sessions.ts";
 import type { StartedRecorded } from "./result-types.ts";
 import type { Inbound, MessageDetails, TaskQuote } from "./results.ts";
@@ -265,8 +265,17 @@ function reviewLine(evidence: RoutingEvidence | undefined): string | undefined {
 	return `Independent review: ${verdict}${reasons}. Caller must identify all author sources and keep the candidate stable; this verifies family disjointness relative to supplied active-branch histories, not exhaustive artifact attribution, error independence, review quality or isolation.`;
 }
 
+/** Keep the parent's verification separate from any claim in the reply body. */
+function verification(check: ResultDetails["check"], expected: boolean): string[] {
+	if (!check) return expected ? [SKIPPED_CHECK] : [];
+	const lines = ["", ...checkLines(check)];
+	if (check.status === "error") lines.push("Verification outstanding. Verify independently before accepting.");
+	if (check.status === "fail") lines.push("Resolve the failed check before accepting this work.");
+	return lines;
+}
+
 /** The one message the parent model reads for a settled delegation. */
-export function resultText(details: ResultDetails): string {
+export function resultText(details: ResultDetails, checkExpected: boolean): string {
 	const { task } = details;
 	const modelPart =
 		details.finishedModel !== undefined && details.finishedModel !== details.model
@@ -287,8 +296,9 @@ export function resultText(details: ResultDetails): string {
 		...(review === undefined ? [] : [review]),
 		...("note" in task ? [task.note] : []),
 		...(cwd === undefined ? [] : [cwd]),
-		...(details.check === undefined ? [] : ["", ...checkLines(details.check)]),
+		...verification(details.check, checkExpected),
 		"",
+		...(checkExpected ? ["Delegate reply:"] : []),
 		...(details.bodyOmitted === undefined ? [] : [incompleteNotice(details.bodyOmitted, details.envelopePath)]),
 		details.body,
 	].join("\n");

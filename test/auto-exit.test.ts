@@ -594,7 +594,7 @@ test("the parent's request reaches the delegate as a user prompt; other mail is 
 	for (const payload of [task, peer, note]) s.events.emit("message:inbound", payload);
 	assert.deepEqual([task.handled, peer.handled, note.handled], [true, false, false]);
 	assert.equal(s.userMessages.length, 1);
-	assert.match(s.userMessages[0].text, /^\[delegate\] Your task, from the session that started you \(some-parent\)/);
+	assert.match(s.userMessages[0].text, /^\[delegate\] Task from parent some-parent:/);
 	assert.match(s.userMessages[0].text, /\n\ndo the thing$/);
 	assert.deepEqual(s.userMessages[0].options, { deliverAs: "steer" });
 });

@@ -3,6 +3,7 @@ import type { ChildOutcome } from "./child-tasks.ts";
 import type { DelegateHost } from "./host.ts";
 import { paseoLocator } from "./paseo-locator.ts";
 import { cwdLine, modelLabel, workspaceLine } from "./render.ts";
+import { SKIPPED_CHECK } from "./result-check.ts";
 import { resumeDetails } from "./result-message.ts";
 import { finishedModel, locateSession, sessionIdOf } from "./result-sessions.ts";
 import { recordedName, type StartedRecorded } from "./result-types.ts";
@@ -60,6 +61,7 @@ export function closeOutcome(
 		...usageLine(record, session),
 		`Working directory: ${cwdLine(record.cwd)}`,
 		...(record.workspace ? [`Workspace: ${workspaceLine(record.workspace)}`] : []),
+		...(record.check ? [SKIPPED_CHECK] : []),
 		`Delegate session: ${session ?? sessionIdOf(record)}`,
 		`A genuine reply that arrives later is still delivered. ${continuation(paseoLocator(record.locator) ? { ...record, closed: true } : record, host, "Only the direct parent may resume this session as a new delegation.")}`,
 	].join("\n");
@@ -89,6 +91,7 @@ export function goneOutcome(record: StartedRecorded, session: string | undefined
 		...usageLine(record, session),
 		`Working directory: ${cwdLine(record.cwd)}`,
 		...(record.workspace === undefined ? [] : [`Workspace: ${workspaceLine(record.workspace)}`]),
+		...(record.check ? [SKIPPED_CHECK] : []),
 		`Delegate session: ${session ?? sessionIdOf(record)}`,
 		`A reply that arrives later is still delivered. ${continuation(record, host, "To continue the delegate's session in a new window, call delegation_resume with this delegation's id.")}`,
 	].join("\n");

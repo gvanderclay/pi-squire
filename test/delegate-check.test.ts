@@ -103,6 +103,7 @@ test("lead commands are approved in order and run in the explicit child cwd", as
 	assert.match(message.content, /check \(run by Squire\): pass/);
 	assert.match(message.content, /child answer/);
 	assert.equal(message.details.check?.status, "pass");
+	assert.doesNotMatch(message.content, /before accepting/);
 	assert.deepEqual(
 		message.details.check?.runs.map(({ ms, ...run }) => (assert.ok(ms >= 0), run)),
 		commands.map((command) => ({ command, cwd, exitCode: 0, signal: null })),
@@ -138,13 +139,15 @@ test("a failing check reports a de-noised tail and stops the check sequence", as
 	const s = session({ ...approval, cwd });
 	const command = String.raw`printf '\033[31mFAIL case 1\033[0m\n    at dep (%s/node_modules/x/index.js:1:2)\n    at run (%s/src/run.js:17:2)\nFAIL case 2\ntrailing noise\n' "$(pwd -P)" "$(pwd -P)" >&2; exit 2`;
 	const start = await delegate(s, { check: [command, marker] });
-	reply(s, start.id);
+	reply(s, start.id, 0, "done check=pass");
 	const message = await until(() => result(s));
 	assert.match(message.content, /check \(run by Squire\): fail/);
 	assert.match(message.content, /exit 2 \(\d+\.\d s\)/);
 	assert.deepEqual(message.details.check?.tail, ["FAIL case 1 (×2)", "at run (src/run.js:17:2)"]);
 	assert.equal(message.details.check?.runs.length, 1);
 	assert.equal(message.details.check?.runs[0].exitCode, 2);
+	assert.match(message.content, /Delegate reply:\ndone check=pass$/);
+	assert.match(message.content, /FAIL case 1.*\n.*src\/run.js.*\nResolve the failed check before accepting/);
 	assert.ok(!existsSync(join(cwd, "check-marker")));
 });
 
@@ -170,6 +173,7 @@ test("a vanished cwd reports a start error without losing the child answer", asy
 	assert.match(message.content, /check \(run by Squire\): error[\s\S]*could not start in [^\n]+: ENOENT/);
 	assert.match(message.content, /child answer/);
 	assert.equal(message.details.check?.runs[0].exitCode, null);
+	assert.match(message.content, /Verification outstanding/);
 });
 
 test("a timed-out check reports an error without losing the child answer", async (t) => {
@@ -242,6 +246,7 @@ test("a failed or stopped reply is delivered without running the approved check"
 			assert.match(message.content, new RegExp(`^\\[delegate\\] .* · ${status}$`, "m"));
 			assert.match(message.content, /child answer/);
 			assert.doesNotMatch(message.content, /check \(run by Squire\)/);
+			assert.match(message.content, /Verify independently before accepting/);
 			assert.equal(message.details.check, undefined);
 			assert.ok(!existsSync(join(cwd, "check-marker")), "the approved command never ran");
 		});
@@ -270,6 +275,7 @@ test("a late reply after a gone outcome updates the result without running a che
 	await until(() => s.sent.some((item) => String(item.message.content).includes("closed without a result")));
 	reply(s, start.id);
 	assert.equal(result(s)?.details.check, undefined);
+	assert.match(result(s)?.content ?? "", /Verify independently before accepting/);
 	assert.match(result(s)?.content ?? "", /child answer/);
 	assert.ok(!existsSync(join(cwd, "check-marker")));
 });

@@ -6,8 +6,39 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Routing profiles can opt into `standard`/`unknown` defaults for launch,
+  resume and fork. Independent review still requires explicit authors.
+
+### Changed
+
+- Shortened the delegation roster, child instructions, task messages and
+  start receipts. Reporting rules now live in the child’s current prompt
+  instead of being repeated in its task history. Launch, resume and fork
+  receipts tell the parent to end its turn to wait, including in the
+  structured `delivery` field for codemode. Updated the wording and budget
+  expectations in `agent-files.test.ts`, `auto-exit.test.ts`,
+  `context-budget.test.ts`, `delegate-composition.test.ts`, `delegate.test.ts`,
+  `fork.test.ts`, `herdr-parity.test.ts`, `host-capabilities.test.ts`,
+  `nested-review.test.ts`, `resume.test.ts` and `tools.test.ts`.
+- `delegation_resume` joins status, fork and cleanup as a deferred tool
+  when codemode or cache-preserving tool search can reach it. The `delegate`
+  description points to both resume and fork. Updated the tool inventories
+  in `fork.test.ts`, `nested-tools.test.ts`, `parent-guidance-codemode.test.ts`
+  and `tools.test.ts`.
+- On checked tasks, result messages separate the child’s reply from Squire’s
+  check and call out failed or outstanding verification. Updated the result
+  expectations in `delegate-check.test.ts`.
+
 ### Fixed
 
+- Rejected routing requests leave exited panes intact. Resume rechecks a
+  retained pane after model selection and trust prompts before closing it.
+- Restoring a coordinator’s grant restores deferred tools on its next turn
+  when neither codemode nor cache-preserving tool search can reach them.
+- Tool calls still accept optional null padding on unrouted roles and on
+  routing fields without defaults. Explicit nulls cannot select a default.
 - Delegates now wait for Pi's automatic retries before recording a usage
   limit. A temporary throttle with no eligible fallback gets one same-model
   continuation per launch if the provider gives a reset within 30 seconds.

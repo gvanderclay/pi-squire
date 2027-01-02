@@ -199,6 +199,7 @@ test("the resume opens the session file with --session, never --session-id or --
 	assert.equal(launches[0].agent, "scout");
 	assert.equal(launches[0].cwd, realpathSync(d.cwd));
 	assert.match(result.content[0].text, new RegExp(`Resumed delegation ${d.id} as `));
+	assert.doesNotMatch(result.content[0].text, /next turn|delegation_close/);
 	assert.match(d.s.notes.join("\n"), /resumed .* as /);
 });
 
@@ -569,6 +570,23 @@ test("a refused second resume cannot release the first call's guard for a third 
 	}
 	assert.equal(starts(d.s).length, 2);
 	assert.equal(d.s.tmux.opened.length, 2);
+});
+
+test("resume rechecks an exited pane after the trust prompt before closing it", async () => {
+	const d = await exitedDelegate({ window: "exited" });
+	const cwd = join(root, "resume-prompt");
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+	writeSession(d.file, d.id, cwd);
+	d.s.context.ui.select = async () => {
+		const window = d.s.tmux.windows.get(d.windowId);
+		assert.ok(window, "the original pane survives planning");
+		window.exited = false;
+		return "Do not trust (this session only)";
+	};
+	await assert.rejects(resume(d.s, { id: d.id, task: "again" }), /is running|still open/);
+	assert.deepEqual(d.s.tmux.killed, []);
+	assert.equal(d.s.tmux.opened.length, 1);
 });
 
 test("an exited window of the delegate is killed first; a window that only shares its name is ignored", async () => {

@@ -314,7 +314,7 @@ test("Herdr resume closes only its own exited pane, opens a new tab, then mails 
 	writeFileSync(`${locator.launchFile}.status`, JSON.stringify({ pid: 99, exit: 1 }));
 	const sent = s.sendCalls.length;
 	const resumed = await s.toolCall("delegation_resume", { id, task: "again" });
-	assert.match(resumed.content[0].text, /in tab scout-\S+ \(w1:t3\) in workspace w1\. It runs/);
+	assert.match(resumed.content[0].text, /in tab scout-\S+ \(w1:t3\) in workspace w1\./);
 	assert.equal(h.panes.has(locator.pane), false, "the owned, exited, retained pane was closed");
 	assert.equal(creates(h).length, 2);
 	assert.equal(s.sendCalls.length, sent + 1);

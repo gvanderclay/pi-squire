@@ -1,36 +1,66 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
-import { agentDir, agentFile, DELEGATION_TOOLS, session, writeAgent } from "./harness.ts";
+import { after, beforeEach, test } from "node:test";
+import { agentDir, agentFile, cleanup, DELEGATION_TOOLS, resetRoot, session, writeAgent } from "./harness.ts";
+import { policy } from "./routing-fixtures.ts";
 
-// Every byte here reaches the model of each session that loads pi-squire: the
-// description and parameters directly, the output schema through codemode's
-// declarations. Raise a budget only for text a model needs.
-// Scripts reading delegation_status need its usage field names, not an opaque object,
-// and its selection counts, so a partial list is not mistaken for every record.
-// delegation_resume names the deferred fork in one clause, so a model can find it.
-// Cleanup adds 1,563 measured characters: T3 adds 46 for the command override pointer.
-// T6 adds 140 measured schema characters for independently readable Git/Paseo observations;
-// scripts must not mistake already-clean Git for a verified Paseo workspace.
-// Discoverable parents still defer cleanup, so their declaration caps do not grow.
-// T11 adds 57 characters of accurate fresh-launch/resource/fork guidance; no other text is cut.
-// Partial-open attempts pass host-owned recovery facts through and type the assigned session id.
-// The explicit open attempt schema costs 58 characters, not opaque per-field declarations.
-const PASEO_PROGRESS_METADATA = 58;
-const CLEANUP_RESOURCE_METADATA = 140;
-const BUDGET = 14_441 + CLEANUP_RESOURCE_METADATA + PASEO_PROGRESS_METADATA;
-// Status, cleanup and fork are deferred: a parent with codemode calls any of
-// them from a script by name, so it starts with only the three that stay direct
-// declared. Activating a deferred one declares it.
-const DECLARED_BUDGET = 5_820;
-// `delegate` embeds the full routing request schema; `delegation_resume` and
-// `delegation_fork` declare only its required fields and point at delegate's.
-const ROUTED_BUDGET = 7_700;
-// A coordinator under codemode declares the same three, plus its roster line in `delegate`.
-const COORDINATOR_BUDGET = 5_850;
-// The loadout Pi gives a parent with codemode: the deferred tools start inactive.
-const DECLARED = ["delegate", "delegation_close", "delegation_resume"];
+beforeEach(() => resetRoot());
+after(() => cleanup());
+
+// Descriptions and serialized input/output schemas, not billed tokens. A discovery-capable
+// parent declares only start and close; the other four stay callable on demand.
+const BUDGET = 14_400;
+const DECLARED_BUDGET = 3_850;
+const ROUTED_BUDGET = 5_300;
+const COORDINATOR_BUDGET = 3_900;
+const DECLARED = ["delegate", "delegation_close"];
+
+test("the three-role description and leaf instruction stay concise", async (t) => {
+	for (const [name, description] of [
+		["explorer", "Read-only code and docs research; cites sources."],
+		["implementer", "Edits code, runs tests and updates docs."],
+		["reviewer", "Read-only diff review on request."],
+	])
+		writeAgent(name, agentFile({ description, routing_profile: name }));
+	const parent = session();
+	await parent.start();
+	const description = parent.tool("delegate").description;
+	const address = "550e8400-e29b-41d4-a716-446655440000";
+	const child = session({ parentEnv: address });
+	await child.start();
+	const prompt = (await child.prepare()).systemPromptOptions.sections.squire_delegate_task;
+	t.diagnostic(`three-role description: ${description.length}; leaf: ${prompt.length} characters`);
+	assert.ok(description.length <= 500, description);
+	assert.ok(prompt.length <= 320, prompt);
+	assert.equal(prompt.split(address).length, 2);
+});
+
+test("refresh shows only configured routing defaults and review requirements", async () => {
+	writeAgent("worker", agentFile({ routing_profile: "worker" }));
+	writeAgent("reviewer", agentFile({ routing_profile: "reviewer" }));
+	const s = session();
+	await s.start();
+	const path = join(agentDir, "squire", "routing.json");
+	const config = policy();
+	const defaults = { category: "standard", data: "unknown" } as const;
+	config.profiles.worker.defaults = defaults;
+	writeFileSync(path, JSON.stringify(config));
+	await s.prepare();
+	const mixed = s.tool("delegate").description;
+	assert.match(mixed, /required unless shown/);
+	assert.match(mixed, /worker — worker \(defaults: standard\/unknown\)/);
+	assert.match(mixed, /reviewer — reviewer \(routing.review.authors required\)/);
+	config.profiles.reviewer.defaults = defaults;
+	writeFileSync(path, JSON.stringify(config));
+	await s.prepare();
+	const shared = s.tool("delegate").description;
+	assert.match(shared, /All roles: routing.category\/data defaults to standard\/unknown/);
+	assert.match(shared, /routing.review.authors required/);
+	writeFileSync(path, "invalid");
+	await s.prepare();
+	assert.doesNotMatch(s.tool("delegate").description, /standard\/unknown/);
+});
 
 function sizes(s: ReturnType<typeof session>, names: readonly string[]): Record<string, number> {
 	return Object.fromEntries(
@@ -77,7 +107,7 @@ test("the tools a parent with codemode starts with declared stay within their bu
 });
 
 test("a routed roster's declared tools stay within their budget", async (t) => {
-	// The same agent as above, now routed: the roster line gains the routing profile.
+	// The same agent as above, now with routing parameters.
 	writeAgent("scout", agentFile({ description: "Looks things up", routing_profile: "worker" }));
 	const s = session({ activeTools: ["read", "bash", "codemode", ...DECLARED] });
 	await s.start();
@@ -103,6 +133,8 @@ test("a coordinator under codemode declares only its always-active delegation to
 	const id = (launched.structuredContent as { id: string }).id;
 	const child = session({ parent: id, activeTools: ["read", "bash", "codemode"] });
 	await child.start();
+	const prompt = (await child.prepare()).systemPromptOptions.sections.squire_delegate_task;
+	assert.ok(prompt.length <= 420, prompt);
 	const declared = DELEGATION_TOOLS.filter((name) => child.pi.getActiveTools().includes(name));
 	assert.deepEqual(declared, DECLARED);
 	const measured = sizes(child, declared);

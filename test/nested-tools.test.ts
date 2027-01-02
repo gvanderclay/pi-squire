@@ -32,7 +32,7 @@ const exposures: Record<string, ToolExposure> = {
 	delegate: "direct",
 	delegation_status: "direct",
 	delegation_close: "direct",
-	delegation_resume: "direct",
+	delegation_resume: "deferred",
 	delegation_fork: "deferred",
 };
 const runtimes: Awaited<ReturnType<typeof runtime>>[] = [];

@@ -25,13 +25,13 @@ import {
 import { type Agent, isThinking, type Roster, THINKING_LEVELS } from "./agents.ts";
 import { commandOutput } from "./command-output.ts";
 import { promptRouting } from "./routing-input.ts";
-import type { RoutingRequest } from "./routing-types.ts";
+import type { RoutingInput } from "./routing-types.ts";
 import { resolveDirectory } from "./workspace.ts";
 
 /** What the form asks `/delegate` to start; the fields after `task` are set only when the user changed them. */
 export type NewRequest = {
 	agent: string;
-	routing?: RoutingRequest;
+	routing?: RoutingInput;
 	task: string;
 	label?: string;
 	model?: string;
@@ -489,10 +489,9 @@ async function submitForm(
 ): Promise<void> {
 	try {
 		// A model the user picks launches a bound role outside its routing profile, so no routing JSON is asked.
-		const routed =
-			agent.routingProfile !== undefined && (request.model === undefined || agent.locked.includes("model"));
-		const routing: RoutingRequest | undefined = routed ? await promptRouting(ctx, agent.name) : undefined;
-		if (routed && !routing) return;
+		const profile = request.model === undefined || agent.locked.includes("model") ? agent.routingProfile : undefined;
+		const routing: RoutingInput | undefined = profile ? await promptRouting(ctx, agent.name, profile) : undefined;
+		if (profile && !routing) return;
 		await deps.start({ ...request, ...(routing ? { routing } : {}) }, ctx);
 	} catch (error) {
 		commandOutput(ctx, `delegate: ${(error as Error).message}`, "error");

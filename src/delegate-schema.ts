@@ -5,6 +5,7 @@ import { WorkspaceSchema } from "./workspace.ts";
 /** The `delegate` tool's structured result, which is also its details. */
 export const DelegateSchema = Type.Object({
 	outcome: Type.Literal("started"),
+	delivery: Type.String(),
 	id: Type.String(),
 	agent: Type.String(),
 	model: Type.String(),

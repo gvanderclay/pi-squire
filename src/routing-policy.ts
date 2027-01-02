@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isThinking } from "./agents.ts";
-import { CATEGORIES, type RoutingPolicy, type RoutingRequest } from "./routing-types.ts";
+import {
+	CATEGORIES,
+	type RoutingDefaults,
+	type RoutingInput,
+	type RoutingPolicy,
+	type RoutingRequest,
+} from "./routing-types.ts";
 
 type ObjectValue = Record<string, unknown>;
 function object(value: unknown, path: string): ObjectValue {
@@ -34,7 +40,7 @@ function modelPolicy(value: unknown, path: string): void {
 	const model: ObjectValue = object(value, path);
 	keys(model, ["family", "data", "capabilities"], path);
 	name(model.family, `${path}.family`);
-	if (!["any", "public-only"].includes(String(model.data))) throw new Error(`${path}.data must be any or public-only`);
+	if (model.data !== "any" && model.data !== "public-only") throw new Error(`${path}.data must be any or public-only`);
 	if (model.capabilities !== undefined) strings(model.capabilities, `${path}.capabilities`);
 }
 function route(value: unknown, path: string, models: ObjectValue): void {
@@ -59,13 +65,24 @@ function route(value: unknown, path: string, models: ObjectValue): void {
 }
 function profile(value: unknown, path: string, models: ObjectValue): void {
 	const entry: ObjectValue = object(value, path);
-	keys(entry, ["pool", "independentReview", "routes"], path);
+	keys(entry, ["pool", "independentReview", "routes", "defaults"], path);
 	name(entry.pool, `${path}.pool`);
 	optionalBoolean(entry.independentReview, `${path}.independentReview`);
 	const routes: ObjectValue = object(entry.routes, `${path}.routes`);
 	keys(routes, [...CATEGORIES], `${path}.routes`);
 	if (!Object.keys(routes).length) throw new Error(`${path}.routes must not be empty`);
 	for (const [key, value] of Object.entries(routes)) route(value, `${path}.routes.${key}`, models);
+	if (Object.hasOwn(entry, "defaults")) {
+		const defaults: ObjectValue = object(entry.defaults, `${path}.defaults`);
+		keys(defaults, ["category", "data"], `${path}.defaults`);
+		if (defaults.category !== "standard" || defaults.data !== "unknown")
+			throw new Error(`${path}.defaults requires category standard and data unknown`);
+		if (!Object.hasOwn(routes, "standard")) throw new Error(`${path}.defaults requires a standard route`);
+	}
+}
+export function routingProfile(policy: RoutingPolicy, name: string): RoutingPolicy["profiles"][string] {
+	if (!Object.hasOwn(policy.profiles, name)) throw new Error(`unknown routing profile ${name}`);
+	return policy.profiles[name];
 }
 /** Strict, pure v1 parser. Unknown fields/versions refuse rather than weaken constraints. */
 export function parseRoutingPolicy(value: unknown): RoutingPolicy {
@@ -111,13 +128,13 @@ function requirements(value: unknown): void {
 	if ((entry.input as string[] | undefined)?.some((value) => !["text", "image"].includes(value)))
 		throw new Error("routing.requirements.input accepts text and image");
 }
-/** Pure request validator, also used for --routing JSON and restored runtime constraints. */
-export function parseRoutingRequest(value: unknown): RoutingRequest {
-	const request: ObjectValue = object(value, "routing request (category and data required)");
+/** Validate explicit input even before the command, form or tool knows the current profile. */
+export function parseRoutingInput(value: unknown): RoutingInput {
+	const request: ObjectValue = object(value, "routing request");
 	keys(request, ["category", "data", "safePublicContext", "requirements", "review"], "routing request");
-	if (!(CATEGORIES as readonly unknown[]).includes(request.category))
+	if (Object.hasOwn(request, "category") && !(CATEGORIES as readonly unknown[]).includes(request.category))
 		throw new Error(`routing.category must be ${CATEGORIES.join(", ")}`);
-	if (!["private", "public", "unknown"].includes(String(request.data)))
+	if (Object.hasOwn(request, "data") && !["private", "public", "unknown"].includes(request.data as string))
 		throw new Error("routing.data must be private, public or unknown");
 	optionalBoolean(request.safePublicContext, "routing.safePublicContext");
 	if (request.safePublicContext === true && request.data !== "public")
@@ -129,5 +146,13 @@ export function parseRoutingRequest(value: unknown): RoutingRequest {
 		strings(review.authors, "routing.review.authors");
 		if (!review.authors.length) throw new Error("routing.review.authors must not be empty");
 	}
-	return structuredClone(request) as RoutingRequest;
+	return structuredClone(request) as RoutingInput;
+}
+
+/** Only fresh dispatch supplies defaults. A frozen request must already be complete. */
+export function parseRoutingRequest(value: unknown, defaults?: RoutingDefaults): RoutingRequest {
+	const input: ObjectValue = value === undefined ? {} : object(value, "routing request");
+	const request: RoutingInput = parseRoutingInput({ ...defaults, ...input });
+	if (!request.category || !request.data) throw new Error("routing request: category and data required");
+	return request as RoutingRequest;
 }

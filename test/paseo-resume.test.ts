@@ -335,6 +335,14 @@ test("picker offers archived native sources and uses the same frozen-config resu
 	await f.s.shutdown();
 });
 
+test("optional routing null is not a native resume override in a mixed roster", async () => {
+	writeAgent("routed", agentFile({ routing_profile: "worker" }));
+	const { s, id, api } = await source();
+	await s.toolCall("delegation_resume", { id, task: "again", routing: null });
+	assert.equal(api.calls.filter((call) => call === "resume").length, 1);
+	await s.shutdown();
+});
+
 test("every explicit native resume override is refused before reservation, reload or task mail", async () => {
 	const f = await source();
 	const before = readTree(f.s.parent);

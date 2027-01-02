@@ -41,6 +41,38 @@ test("strict policy/request parsers reject unknown versions, fields, models, eff
 	assert.equal(p.models[MODEL_A].family, "anthropic");
 });
 
+test("profile defaults opt into exactly standard/unknown and require a standard route", () => {
+	const p = policy();
+	const worker = p.profiles.worker;
+	const defaults = { category: "standard", data: "unknown" } as const;
+	worker.defaults = defaults;
+	assert.deepEqual(parseRoutingPolicy(p).profiles.worker.defaults, defaults);
+	for (const invalid of [
+		null,
+		{},
+		{ category: "standard" },
+		{ data: "unknown" },
+		{ ...defaults, category: "bounded" },
+		{ ...defaults, data: "public" },
+		{ ...defaults, data: ["unknown"] },
+		{ ...defaults, safePublicContext: false },
+		{ ...defaults, review: { authors: ["self"] } },
+	])
+		assert.throws(
+			() => parseRoutingPolicy({ ...p, profiles: { worker: { ...worker, defaults: invalid } } }),
+			/defaults/,
+		);
+	delete worker.routes.standard;
+	assert.throws(() => parseRoutingPolicy(p), /standard route/);
+});
+
+test("routing classifications cannot be coerced from arrays, even in a frozen request or model policy", () => {
+	assert.throws(() => parseRoutingRequest({ category: "standard", data: ["public"] }), /routing.data/);
+	const p = policy();
+	const models = { ...p.models, [MODEL_D]: { ...p.models[MODEL_D], data: ["public-only"] } };
+	assert.throws(() => parseRoutingPolicy({ ...p, models }), /data/);
+});
+
 test("pure routing preserves peer quality, priority and candidate-specific clamping", () => {
 	const p = policy();
 	const facts = inputs();

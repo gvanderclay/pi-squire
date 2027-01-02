@@ -354,7 +354,7 @@ export function createResults(
 		const approved = delegation.check;
 		const closingKnown = approved === undefined || syncCloses();
 		// A check on a failed or stopped reply can pass on half-done work, so only
-		// a done reply runs one; the others deliver as if nothing was approved.
+		// a done reply runs one; the others report that verification was skipped.
 		if (!approved || reply.status !== "done" || delegation.closed === true || delegation.gone === true) {
 			finishReply(pending, result, details);
 		} else if (!closingKnown) {
@@ -402,7 +402,10 @@ export function createResults(
 			record.result = result;
 			record.settledAt = settledAt;
 		}
-		const content = resultText(details);
+		const content = resultText(
+			details,
+			pending.some((record) => record.check !== undefined),
+		);
 		const answered = new Set(pending.map((record) => record.id));
 		tasks.outcomes = tasks.outcomes.filter(
 			(outcome) => outcome.details.kind !== "gone" || !answered.has(outcome.details.id),

@@ -36,7 +36,7 @@ import {
 import { supportsResume } from "./resume-support.ts";
 import { resumeTool } from "./resume-tool.ts";
 import type { RoutedChoice, RouteOptions } from "./routing-dispatch.ts";
-import type { RoutingRecord, RoutingRequest } from "./routing-types.ts";
+import type { RoutingInput, RoutingRecord } from "./routing-types.ts";
 import type { ToolDef } from "./tracking.ts";
 import type { Reservation } from "./tree-registry.ts";
 import { recordedIdentity } from "./tree-view.ts";
@@ -46,7 +46,7 @@ import type { Workspace } from "./workspace.ts";
 /** What a resume asks for; the fields after `task` are optional overrides. */
 export type ResumeRequest = {
 	id: string;
-	routing?: RoutingRequest;
+	routing?: RoutingInput | null;
 	task: string;
 	model?: string;
 	thinking?: string;
@@ -154,12 +154,13 @@ function newestStarted(results: Results, id: string): StartedRecorded {
 	return record;
 }
 
-/** Steps 3 and 4, then the idempotent close of an exited window; `windowCheck` is the part the picker shares. */
-async function ensureExited(record: StartedRecorded, tmux: DelegateHost): Promise<void> {
-	const windows = await askWindowStates(tmux);
+/** Model selection and a trust prompt can take time. Never kill from the preflight snapshot. */
+async function closeExited(record: StartedRecorded, deps: ResumeDeps, ctx: ExtensionContext): Promise<void> {
+	const windows = await askWindowStates(deps.tmux);
 	windowCheck(record, windows);
-	// Archived Paseo agents are the resource to revive, not an exited terminal to delete.
-	if (paseoLocator(record.locator)) return;
+	assertNoOwner(record);
+	deps.authorize?.(record.id, ctx);
+	deps.admit?.(record.agent, ctx);
 	try {
 		await windows.close(record);
 	} catch (err) {
@@ -350,7 +351,7 @@ async function resume(
 	assertSessionHost(found, client);
 	if (paseoLocator(found.locator)) {
 		const overrides = ["model", "thinking", "autoExit", "routing"].filter(
-			(key) => request[key as keyof ResumeRequest] !== undefined,
+			(key) => request[key as keyof ResumeRequest] != null,
 		);
 		if (overrides.length)
 			throw new Error(
@@ -366,11 +367,14 @@ async function resume(
 	const reservation = await deps.starter.reserveResume(record, randomUUID(), ctx);
 	let acquired = false;
 	try {
-		await ensureExited(record, deps.tmux);
+		const windows = await askWindowStates(deps.tmux);
+		windowCheck(record, windows);
 		const { session, agent } = recordCheck(deps, record, ctx);
 		inFlight.add(record.id);
 		acquired = true;
 		const plan = await planResume(deps, { record, agent, session, request, client }, ctx, signal);
+		// Keep the exited pane on a rejected plan. Archived Paseo agents are revived, never deleted.
+		if (!paseoLocator(record.locator) && windows.listed(record)) await closeExited(record, deps, ctx);
 		return await startResume(
 			deps,
 			{

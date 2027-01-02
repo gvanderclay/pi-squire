@@ -7,7 +7,8 @@ import { locateSession, sessionIdOf } from "./result-sessions.ts";
 import type { StartedRecorded } from "./results.ts";
 import { type ModelFact, type QuotaFact, resolveRouting } from "./routing.ts";
 import { routingMarkPolicy } from "./routing-availability.ts";
-import { parseRoutingRequest, readRoutingPolicy } from "./routing-policy.ts";
+import { assertRoutingSource, type RoutingSource } from "./routing-inheritance.ts";
+import { parseRoutingRequest, readRoutingPolicy, routingProfile } from "./routing-policy.ts";
 import { type ActiveBranch, authorProof, type ProvenanceEntry, readActiveBranch } from "./routing-provenance.ts";
 import type { AuthorProof, RoutingPolicy, RoutingRecord, RoutingRequest } from "./routing-types.ts";
 import { createRoutingUsage } from "./routing-usage.ts";
@@ -22,7 +23,7 @@ export type RoutedChoice = {
 	notices: string[];
 	routing: RoutingRecord;
 };
-export type RouteOptions = { model?: string; thinking?: Thinking };
+export type RouteOptions = { model?: string; thinking?: Thinking; source?: RoutingSource };
 export function createRoutingDispatch(
 	pi: Pick<ExtensionAPI, "events" | "getAllTools">,
 	find: (id: string, ctx: ExtensionContext) => StartedRecorded | undefined,
@@ -33,8 +34,10 @@ export function createRoutingDispatch(
 	return {
 		async choose(agent: Agent, value: unknown, ctx: ExtensionContext, options: RouteOptions): Promise<RoutedChoice> {
 			if (!agent.routingProfile) throw new Error("role has no routing_profile; routed dispatch refused");
-			const request: RoutingRequest = parseRoutingRequest(value);
 			const policy: RoutingPolicy = readRoutingPolicy(getAgentDir());
+			const profile = routingProfile(policy, agent.routingProfile);
+			const request: RoutingRequest = parseRoutingRequest(value, profile.defaults);
+			if (options.source) assertRoutingSource(agent, options.source, request);
 			const authors: AuthorProof[] = (request.review?.authors ?? []).map((source) => proof(source, ctx, policy, find));
 			const facts: Record<string, ModelFact> = registryFacts(policy, ctx);
 			const quota: Record<string, QuotaFact> = usage.read(policy, Date.now());

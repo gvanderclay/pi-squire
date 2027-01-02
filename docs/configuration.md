@@ -225,6 +225,18 @@ path, removes stale guidance for that run, and leaves otherwise valid
 delegation working. The package ships no default delegation or approval
 policy.
 
+Keep this file for choices the tool cannot make for you. For example:
+
+```md
+Delegate independent work or tasks too large for one context. Give concurrent
+editors separate worktrees. Verify each result against the task before accepting
+it. Ask me before retrying a failed delegation.
+```
+
+Put each role's scope in its agent file and routine [routing defaults](routing.md)
+in its profile. Squire already describes delivery and follow-ups. Keep any
+additional approval or acceptance rules your workflow requires.
+
 Refresh happens before a new run, not before every model request in a tool
 loop, and the extension does not watch the filesystem. `pi-squire` uses launch variables to bootstrap a delegate; durable session
 identity takes precedence when it reopens. A tmux window starts with the tmux

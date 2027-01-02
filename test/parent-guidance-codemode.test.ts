@@ -74,7 +74,7 @@ test("codemode-only hidden declarations keep the parent guidance section", async
 	}
 });
 
-test("codemode leaves delegation_status deferred and undeclared; without it the tool is declared", async () => {
+test("codemode defers all four discoverable delegation tools; a cache-breaking search declares them", async () => {
 	writeAgent("scout", agentFile({ description: "Looks things up", model: "alpha/fast-model" }));
 	/** A real session with this extension and codemode, its discovery tool enabled only by its settings. */
 	const probe = async (discovery: string) => {
@@ -121,8 +121,8 @@ test("codemode leaves delegation_status deferred and undeclared; without it the 
 		assert.ok(seen, "the run preparation reached the probe");
 		return { active: seen.active, exposures: seen.exposures };
 	};
-	const deferred = ["delegation_status", "delegation_cleanup", "delegation_fork"];
-	const declared = ["delegate", "delegation_close", "delegation_resume"];
+	const deferred = ["delegation_status", "delegation_cleanup", "delegation_fork", "delegation_resume"];
+	const declared = ["delegate", "delegation_close"];
 	for (const discovery of ["codemode", "tool_search"]) {
 		const seen = await probe(discovery);
 		for (const name of deferred) assert.equal(seen.exposures.get(name), "deferred", name);

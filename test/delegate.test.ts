@@ -362,8 +362,8 @@ test("the delegate's task section names the parent, follows its messages, and ch
 	const prompt = (await s.prepare()).systemPromptOptions.sections.squire_delegate_task;
 	assert.ok(prompt.includes("the-parent"), prompt);
 	assert.match(prompt, /instructions/);
-	assert.match(prompt, /colleagues/);
-	assert.match(prompt, /check with the session that started you before doing work it did not ask for/);
+	assert.match(prompt, /Answer peers within scope/);
+	assert.match(prompt, /Get parent approval first for any extra work/);
 	assert.ok(!/untrusted/.test(prompt), prompt);
 	assert.ok(!/mailbox|session_mail|pi-session-mail/.test(prompt), prompt);
 });
@@ -520,6 +520,10 @@ test("inherited command and tool pin cwd trust and session storage", async (t) =
 					assert.equal(structured.sessionDir, recordedDir);
 					assert.deepEqual(result.details, result.structuredContent);
 					assert.ok(!result.content[0].text.includes(parentCwd), "inherited start text stays compact");
+					assert.match(
+						result.content[0].text,
+						/end your turn.*new turn automatically.*Do not poll delegation_status or mail/,
+					);
 				}
 			});
 		}
